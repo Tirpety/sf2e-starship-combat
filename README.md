@@ -22,7 +22,8 @@ Where one actor covers several entries (the Amaranth in Chapters 1 and 4, four c
 
 ## Open the panel
 
-- Click **Starship Scene** at the top of the Actors sidebar.
+- Click the rocket in the token controls on the left.
+- Or click **Starship Scene** at the top of the Actors or Scenes sidebar.
 - Or run `game.modules.get("sf2e-starship-combat").api.open()` from a macro.
 
 Players get the panel automatically when the GM starts a scene.

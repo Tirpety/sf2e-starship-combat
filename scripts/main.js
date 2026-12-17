@@ -2347,7 +2347,43 @@ Hooks.on("updateActor", (actor) => {
   if (isShip(actor) || state.roles?.some((r) => r.actorId === actor.id)) refreshPanels();
 });
 
-// A button in the Actors sidebar.
+// A button in the Actors and Scenes sidebars.
+function addSidebarButton(app, html) {
+  const root = html instanceof HTMLElement ? html : html?.[0];
+  if (!root || root.querySelector(".sfsc-open")) return;
+  const host = root.querySelector(".header-actions") ?? root.querySelector(".directory-header");
+  if (!host) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "sfsc-open";
+  btn.innerHTML = `<i class="fa-solid fa-rocket"></i> Starship Scene`;
+  btn.addEventListener("click", () => openPanel());
+  host.append(btn);
+}
+Hooks.on("renderSceneDirectory", addSidebarButton);
+
+// A rocket button in the token controls on the left.
+Hooks.on("getSceneControlButtons", (controls) => {
+  const tool = {
+    name: "sfsc-panel",
+    title: "Starship Scene",
+    icon: "fa-solid fa-rocket",
+    button: true,
+    visible: true,
+    order: 99,
+    onChange: () => openPanel(),
+    onClick: () => openPanel()
+  };
+  if (Array.isArray(controls)) {
+    const tokens = controls.find((c) => c.name === "token" || c.name === "tokens");
+    tokens?.tools?.push(tool);
+  } else {
+    const tokens = controls?.tokens ?? controls?.token;
+    if (tokens?.tools && !Array.isArray(tokens.tools)) tokens.tools["sfsc-panel"] = tool;
+    else tokens?.tools?.push?.(tool);
+  }
+});
+
 Hooks.on("renderActorDirectory", (app, html) => {
   const root = html instanceof HTMLElement ? html : html?.[0];
   if (!root || root.querySelector(".sfsc-open")) return;
