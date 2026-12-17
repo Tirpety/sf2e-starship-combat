@@ -10,7 +10,15 @@ In Foundry go to **Add-on Modules**, **Install Module**, and paste this manifest
 
 Or unzip the release zip so the folder is `Data/modules/sf2e-starship-combat/` with `module.json` inside it. Restart Foundry. Enable **SF2e Starship Scenes** in your world.
 
-On first load the GM is asked to create the adventure's starships and scenes. Ships go in the actor folder **Guilt of the Grave World: Starships**. Running it again skips ships that already exist.
+On first load the GM is asked to set up the adventure's starships and scenes. For each ship the module looks in this order:
+
+1. An actor already in your world with the same name (Nova Rush, Amaranth, Cosmic Corsair and so on). It is used as it is. Its sheet, art and token stay yours. The starship data sits beside it in a flag. Its placed tokens are switched to follow the actor so hull and shields show on the map.
+2. An actor with that name in any of your compendiums, such as an adventure module. It is imported into **Guilt of the Grave World: Starships**.
+3. Only if neither exists, a simple stand-in vehicle actor.
+
+Where one actor covers several entries (the Amaranth in Chapters 1 and 4, four corsairs) it is copied with your art. Running setup again skips ships already set up. If a stand-in exists and you later add a real actor with that name, setup moves the ship data over and the stand-in can be deleted.
+
+**Use an existing actor** on the Starships tab turns any actor into a starship from an adventure ship or a frame template.
 
 ## Open the panel
 
@@ -30,7 +38,7 @@ Players get the panel automatically when the GM starts a scene.
 | Approaching Barrow | 5 | Nova Rush, level 4 | Necrodrone Swarm |
 | Barrow Patrol | 5 (optional) | Nova Rush, level 4 | Corpse Fleet Patrol 1 to 4 (Cosmic Corsair stats as the adventure says) |
 
-Ships with no statistics in the adventure are there as description-only actors: Cinnabar Crusher, Ulrikka Outriders, Pact Port Luxury Shuttle, Zo! Media Shuttle, Obsidian Fighter, The Defiance, Golden Grail and the Corpse Fleet Pursuit Wing.
+Ships with no statistics in the adventure are there as description-only entries: Cinnabar Crusher, Ulrikka Outriders, Pact Port Luxury Shuttle, Zo! Media Shuttle, Obsidian Fighter, The Defiance, Golden Grail and the Corpse Fleet Pursuit Wing.
 
 ## Running a scene
 

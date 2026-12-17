@@ -213,20 +213,145 @@ async function ensureFolder() {
   return folder;
 }
 
-/** Create the adventure's ships (skips any key that already exists) and add missing scenes. */
-async function importAdventureData({ quiet = false, overwriteScenes = false } = {}) {
+/** Other names the adventure's ships might have in a world or a compendium. */
+const ALIASES = {
+  "nova-rush": ["Nova Rush"],
+  "amaranth-slayn": ["Amaranth", "The Amaranth"],
+  "amaranth-voshin": ["Amaranth", "The Amaranth"],
+  "asteroid-field": ["Asteroid Field", "Asteroids"],
+  "necrodrone-swarm": ["Necrodrones", "Necrodrone"],
+  "cinnabar-crusher": ["Cinnabar Crusher"],
+  "golden-grail": ["Golden Grail"],
+  defiance: ["Defiance", "The Defiance"]
+};
+for (const n of [1, 2, 3, 4]) {
+  ALIASES[`cosmic-corsair-${n}`] = ["Cosmic Corsair", "Cosmic Corsairs", "Corsair Fighter"];
+  ALIASES[`corpse-fleet-patrol-${n}`] = ["Corpse Fleet Patrol", "Corpse Fleet Fighter", "Patrol Fighter"];
+}
+const normName = (n) => String(n ?? "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]/g, "");
+const namesFor = (def) => new Set([def.name, ...(ALIASES[def.key] ?? [])].map(normName));
+
+/** Make placed tokens of this actor follow the actor, so hull and shields show on the map. */
+async function linkTokens(actor) {
+  if (!actor?.prototypeToken?.actorLink) await actor.update({ "prototypeToken.actorLink": true });
+  let n = 0;
+  for (const scene of game.scenes ?? []) {
+    const updates = (scene.tokens ?? []).filter((t) => t.actorId === actor.id && !t.actorLink).map((t) => ({ _id: t.id, actorLink: true }));
+    if (updates.length) {
+      await scene.updateEmbeddedDocuments("Token", updates);
+      n += updates.length;
+    }
+  }
+  return n;
+}
+
+/** Find a compendium actor by name. Returns its data ready to create, or null. */
+async function findInCompendiums(names) {
+  for (const pack of game.packs ?? []) {
+    if (pack.documentName !== "Actor") continue;
+    let index;
+    try {
+      index = await pack.getIndex();
+    } catch {
+      continue;
+    }
+    const entry = [...index].find((e) => names.has(normName(e.name)));
+    if (!entry) continue;
+    const doc = await pack.getDocument(entry._id);
+    if (!doc) continue;
+    const data = game.actors.fromCompendium ? game.actors.fromCompendium(doc) : doc.toObject();
+    delete data._id;
+    return { data, source: pack.metadata?.label ?? pack.collection };
+  }
+  return null;
+}
+
+/**
+ * Set up the adventure's ships and scenes.
+ * For each ship it uses, in order: a ship already set up, a matching actor in the world,
+ * a matching actor in any compendium, and only then a new vehicle actor.
+ */
+async function importAdventureData({ quiet = false, overwriteScenes = false, useExisting = true, searchCompendiums = true } = {}) {
   if (!game.user.isGM) return ui.notifications.warn("GM only.");
   const folder = await ensureFolder();
+  const rows = [];
   const created = [];
   const skipped = [];
-  const toCreate = [];
+  const linked = [];
+  const usedThisRun = new Set();
+  let tokensLinked = 0;
+
   for (const def of SHIPS) {
-    if (shipByKey(def.key)) skipped.push(def.name);
-    else toCreate.push(shipToActorData(def, folder?.id));
-  }
-  if (toCreate.length) {
-    const docs = await Actor.createDocuments(toCreate);
-    for (const d of docs ?? []) created.push(d.name);
+    const names = namesFor(def);
+    const existing = shipByKey(def.key);
+    const worldMatch = useExisting
+      ? game.actors.find((a) => !isShip(a) && names.has(normName(a.name)) && !usedThisRun.has(a.id))
+      : null;
+    const flagged = { ...clone(def), linked: true };
+
+    // Ship already set up. If it is our own stand-in vehicle and a real actor now exists, move over to the real one.
+    if (existing) {
+      const ours = existing.type === "vehicle" && shipOf(existing)?.linked !== true;
+      if (ours && worldMatch) {
+        await worldMatch.update({ [`flags.${MOD}.ship`]: { ...clone(shipOf(existing)), linked: true } });
+        await existing.update({ [`flags.${MOD}.-=ship`]: null });
+        tokensLinked += await linkTokens(worldMatch);
+        usedThisRun.add(worldMatch.id);
+        linked.push(def.name);
+        rows.push({ ship: def.name, actor: worldMatch.name, result: `moved to your actor (old copy ${existing.name} can be deleted)` });
+      } else {
+        skipped.push(def.name);
+        rows.push({ ship: def.name, actor: existing.name, result: "already set up" });
+      }
+      continue;
+    }
+
+    // An actor with this name is in the world: use it as is.
+    if (worldMatch) {
+      await worldMatch.update({ [`flags.${MOD}.ship`]: flagged });
+      tokensLinked += await linkTokens(worldMatch);
+      usedThisRun.add(worldMatch.id);
+      linked.push(def.name);
+      rows.push({ ship: def.name, actor: worldMatch.name, result: "uses your actor" });
+      continue;
+    }
+
+    // The same actor serves an earlier entry (Amaranth twice, four corsairs): copy it.
+    const sibling = useExisting ? game.actors.find((a) => isShip(a) && shipOf(a)?.linked && names.has(normName(a.name))) : null;
+    if (sibling) {
+      const data = sibling.toObject();
+      delete data._id;
+      data.name = def.name;
+      data.folder = folder?.id ?? data.folder;
+      fu().setProperty(data, "prototypeToken.name", def.name);
+      fu().setProperty(data, "prototypeToken.actorLink", true);
+      fu().setProperty(data, `flags.${MOD}.ship`, flagged);
+      const [doc] = await Actor.createDocuments([data]);
+      created.push(def.name);
+      rows.push({ ship: def.name, actor: doc?.name, result: `copy of your ${sibling.name}` });
+      continue;
+    }
+
+    // Look in compendiums (for example an adventure module) before making a stand-in.
+    if (useExisting && searchCompendiums && def.kind !== "ally") {
+      const found = await findInCompendiums(names);
+      if (found) {
+        const data = found.data;
+        data.name = def.name;
+        data.folder = folder?.id ?? null;
+        fu().setProperty(data, "prototypeToken.name", def.name);
+        fu().setProperty(data, "prototypeToken.actorLink", true);
+        fu().setProperty(data, `flags.${MOD}.ship`, flagged);
+        const [doc] = await Actor.createDocuments([data]);
+        created.push(def.name);
+        rows.push({ ship: def.name, actor: doc?.name, result: `imported from ${found.source}` });
+        continue;
+      }
+    }
+
+    const [doc] = await Actor.createDocuments([shipToActorData(def, folder?.id)]);
+    created.push(def.name);
+    rows.push({ ship: def.name, actor: doc?.name, result: "new stand-in actor" });
   }
 
   const scenes = getScenes();
@@ -247,11 +372,47 @@ async function importAdventureData({ quiet = false, overwriteScenes = false } = 
 
   if (!quiet) {
     ui.notifications.info(
-      `Starships: created ${created.length}, skipped ${skipped.length} that already exist. Scenes: added ${added}${overwriteScenes ? `, restored ${replaced}` : ""}.`
+      `Starships: ${linked.length} use your actors, ${created.length} created, ${skipped.length} already set up.` +
+        (tokensLinked ? ` ${tokensLinked} placed tokens now follow their actor.` : "") +
+        ` Scenes: added ${added}${overwriteScenes ? `, restored ${replaced}` : ""}. Details in the console (F12).`
     );
   }
-  console.table([...created.map((n) => ({ ship: n, result: "created" })), ...skipped.map((n) => ({ ship: n, result: "skipped (exists)" }))]);
-  return { created, skipped, added, replaced };
+  console.table(rows);
+  return { created, skipped, linked, added, replaced, rows };
+}
+
+/** Turn any actor into a starship using an adventure ship, a frame template or a blank sheet. */
+async function linkActorDialog() {
+  const actors = game.actors.filter((a) => !isShip(a) && a.type !== "character" && a.type !== "party").sort((a, b) => a.name.localeCompare(b.name));
+  if (!actors.length) return ui.notifications.info("Every actor in the world is already a starship or a PC.");
+  let content = `<p>Use an actor you already have (with its art and token) as a starship. Its own stats are not changed. The starship data sits beside them.</p>`;
+  content += `<p class="sfsc-h">Actor</p><select name="actor">${actors.map((a) => `<option value="${a.id}">${esc(a.name)} (${esc(a.type)})</option>`).join("")}</select>`;
+  content += `<p class="sfsc-h">Starship data from</p><select name="source">`;
+  content += `<optgroup label="Guilt of the Grave World">${SHIPS.filter((d) => d.kind !== "ally").map((d) => `<option value="ap:${d.key}">${esc(d.name)}</option>`).join("")}</optgroup>`;
+  content += `<optgroup label="Frames">${TEMPLATES.map((t) => `<option value="tpl:${t.key}">${esc(t.label)}</option>`).join("")}</optgroup>`;
+  content += `</select>`;
+  content += `<label class="sfsc-opt">Frame level <input type="number" name="level" value="4" min="-1" max="20"></label>`;
+  content += `<label class="sfsc-opt">Frame used as <select name="kind"><option value="threat">Threat</option><option value="player">Crew ship</option></select></label>`;
+  const res = await pickDialog({ title: "Use an existing actor", okLabel: "Use it", content });
+  if (!res || res === "cancel") return null;
+  const actor = game.actors.get(res.actor);
+  if (!actor) return null;
+  let ship;
+  if (res.source?.startsWith("ap:")) {
+    const def = SHIPS.find((d) => d.key === res.source.slice(3));
+    ship = clone(def);
+    if (shipByKey(def.key)) ship.key = `${def.key}-${fu().randomID(4).toLowerCase()}`;
+  } else {
+    ship = buildFromTemplate(res.source.slice(4), num(res.level, 4), res.kind, actor.name);
+  }
+  if (!ship) return null;
+  ship.linked = true;
+  delete ship.name;
+  await actor.update({ [`flags.${MOD}.ship`]: ship });
+  const n = await linkTokens(actor);
+  ui.notifications.info(`${actor.name} is now a starship.${n ? ` ${n} placed tokens now follow the actor.` : ""}`);
+  openShipEditor(actor);
+  return actor;
 }
 
 /* ------------------------------------------------------------------ */
@@ -560,13 +721,15 @@ const OPS = {
       const { label, ...prof } = pShip.profiles[scene.playerProfile];
       pShip = { ...pShip, ...clone(prof), activeProfile: scene.playerProfile };
     }
-    const pUpdate = {
-      [`flags.${MOD}.ship`]: pShip,
-      "system.attributes.ac.value": num(pShip.ac),
-      "system.attributes.hp.max": num(pShip.hp),
-      "system.saves.fortitude.value": num(pShip.saves?.fortitude),
-      "system.details.level.value": num(pShip.level)
-    };
+    const pUpdate = { [`flags.${MOD}.ship`]: pShip, "system.attributes.hp.max": num(pShip.hp) };
+    if (!pShip.linked) {
+      // Our own stand-in vehicle mirrors the stat block. A linked actor keeps its own sheet.
+      Object.assign(pUpdate, {
+        "system.attributes.ac.value": num(pShip.ac),
+        "system.saves.fortitude.value": num(pShip.saves?.fortitude),
+        "system.details.level.value": num(pShip.level)
+      });
+    }
     if (cfg.repair) {
       pUpdate["system.attributes.hp.value"] = num(pShip.hp);
       pUpdate["system.attributes.hp.temp"] = num(pShip.shields?.max);
@@ -1243,7 +1406,7 @@ function scenesView() {
     html += `<button type="button" data-action="deleteScene" data-key="${esc(s.key)}" title="Delete"><i class="fa-solid fa-trash"></i></button></div></div>`;
   }
   html += `</div><div class="sfsc-btns sfsc-foot"><button type="button" data-action="newScene"><i class="fa-solid fa-plus"></i> New scene</button>`;
-  html += `<button type="button" data-action="importData"><i class="fa-solid fa-download"></i> Import adventure ships and scenes</button>`;
+  html += `<button type="button" data-action="importData"><i class="fa-solid fa-download"></i> Set up adventure ships and scenes</button>`;
   html += `<button type="button" data-action="restoreScenes" title="Overwrite the adventure's scenes with the defaults"><i class="fa-solid fa-rotate-left"></i> Restore default scenes</button></div>`;
   return html;
 }
@@ -1259,7 +1422,7 @@ function shipsView() {
     for (const a of list) {
       const s = shipOf(a);
       const hp = hpOf(a);
-      html += `<div class="sfsc-item"><img src="${esc(a.img)}" alt=""><div><div class="sfsc-item-name">${esc(a.name)}</div><div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${hp.max ? `HP ${hp.value}/${hp.max} | ` : ""}${(s.weapons ?? []).map((w) => esc(w.name)).join(", ") || "no weapons"}</div></div>`;
+      html += `<div class="sfsc-item"><img src="${esc(a.img)}" alt=""><div><div class="sfsc-item-name">${esc(a.name)}${s.linked ? ` <span class="sfsc-chip" title="Your own actor">${esc(a.type)}</span>` : ""}</div><div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${hp.max ? `HP ${hp.value}/${hp.max} | ` : ""}${(s.weapons ?? []).map((w) => esc(w.name)).join(", ") || "no weapons"}</div></div>`;
       html += `<div class="sfsc-btns"><button type="button" data-action="editShip" data-actor="${a.id}" title="Edit"><i class="fa-solid fa-sliders"></i></button><button type="button" data-action="openSheet" data-actor="${a.id}" title="Actor sheet"><i class="fa-solid fa-id-card"></i></button></div></div>`;
     }
     html += `</div>`;
@@ -1272,7 +1435,7 @@ function shipsView() {
     html += `<div class="sfsc-btns"><button type="button" data-action="deleteTemplate" data-index="${i}" title="Delete template"><i class="fa-solid fa-trash"></i></button></div></div>`;
   });
   html += `</div>`;
-  html += `<div class="sfsc-btns sfsc-foot"><button type="button" data-action="newFromTemplate"><i class="fa-solid fa-shapes"></i> New from template</button></div>`;
+  html += `<div class="sfsc-btns sfsc-foot"><button type="button" data-action="newFromTemplate"><i class="fa-solid fa-shapes"></i> New from template</button><button type="button" data-action="linkActor"><i class="fa-solid fa-link"></i> Use an existing actor</button></div>`;
   html += `<div class="sfsc-btns sfsc-foot"><button type="button" data-action="newShip" data-kind="player"><i class="fa-solid fa-plus"></i> New crew ship</button><button type="button" data-action="newShip" data-kind="threat"><i class="fa-solid fa-plus"></i> New threat</button><button type="button" data-action="newShip" data-kind="ally"><i class="fa-solid fa-plus"></i> New other ship</button></div>`;
   return html;
 }
@@ -1318,6 +1481,7 @@ function makePanelClass() {
         openSheet: (e, t) => game.actors.get(t.dataset.actor)?.sheet?.render(true),
         newShip: StarshipPanel.#newShip,
         newFromTemplate: () => newFromTemplateDialog().then(() => panel?.render()),
+        linkActor: () => linkActorDialog().then(() => panel?.render()),
         deleteTemplate: StarshipPanel.#deleteTemplate
       }
     };
@@ -1848,18 +2012,17 @@ function makeShipEditorClass() {
       delete s.name;
       delete s.img;
       const hp = hpOf(a);
-      const update = {
-        name,
-        img,
-        "prototypeToken.name": name,
-        "prototypeToken.texture.src": img,
-        [`flags.${MOD}.ship`]: s,
-        "system.attributes.ac.value": num(s.ac),
-        "system.attributes.hp.max": num(s.hp),
-        "system.saves.fortitude.value": num(s.saves?.fortitude),
-        "system.details.level.value": Math.max(-1, num(s.level)),
-        "system.details.description": s.description ?? ""
-      };
+      const update = { name, img, "prototypeToken.name": name, [`flags.${MOD}.ship`]: s, "system.attributes.hp.max": num(s.hp) };
+      if (img !== a.img) update["prototypeToken.texture.src"] = img;
+      if (!s.linked) {
+        // Only our own stand-in vehicles mirror the stat block onto the sheet.
+        Object.assign(update, {
+          "system.attributes.ac.value": num(s.ac),
+          "system.saves.fortitude.value": num(s.saves?.fortitude),
+          "system.details.level.value": Math.max(-1, num(s.level)),
+          "system.details.description": s.description ?? ""
+        });
+      }
       if (hp.value > num(s.hp) || hp.max === 0 || hp.value === hp.max) update["system.attributes.hp.value"] = num(s.hp);
       if (hp.temp > num(s.shields?.max)) update["system.attributes.hp.temp"] = num(s.shields?.max);
       // Replace the flag object instead of merging so removed weapons stay removed.
@@ -2169,7 +2332,7 @@ Hooks.once("ready", async () => {
     if (version < DATA_VERSION) {
       const ok = await foundry.applications.api.DialogV2.confirm({
         window: { title: "SF2e Starship Scenes" },
-        content: `<p>Create the Guilt of the Grave World starships and starship scenes now?</p><p>Ships go in the actor folder <strong>${esc(FOLDER_NAME)}</strong>. Existing ships are skipped. You can also do this later from the panel.</p>`
+        content: `<p>Set up the Guilt of the Grave World starships and starship scenes now?</p><p>Actors you already have with the same names (like Nova Rush or Amaranth) are used as they are. Their sheets are not changed. Ships missing from the world are looked up in your compendiums. Only ships found nowhere get a simple stand-in actor in <strong>${esc(FOLDER_NAME)}</strong>.</p><p>You can also do this later from the panel.</p>`
       });
       if (ok) await importAdventureData();
       else await game.settings.set(MOD, "dataVersion", DATA_VERSION);
@@ -2213,4 +2376,4 @@ Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
 });
 
 const flush = () => opChain;
-export { createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };
+export { linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };
