@@ -41,6 +41,14 @@ Players get the panel automatically when the GM starts a scene.
 
 Ships with no statistics in the adventure are there as description-only entries: Cinnabar Crusher, Ulrikka Outriders, Pact Port Luxury Shuttle, Zo! Media Shuttle, Obsidian Fighter, The Defiance, Golden Grail and the Corpse Fleet Pursuit Wing.
 
+## Rules page and station cards
+
+- **Rules** (top right of the window) opens the journal *Starship Scenes: Rules and Running*. It covers how scenes work, a round-by-round checklist, every station with all its actions in the adventure, and ship conditions. Players can open it too.
+- **My actions** shows on your own station once you hold it. It lists everything that station can do in this scene with your modifiers and DCs, plus the station's actions elsewhere in the adventure. The info icon shows the same for any other station.
+- The scene editor has **Add from library**: any role action from the adventure, added to the scene in one click.
+
+The scenes only carry the actions the adventure prints for them. GM Core's cinematic rules have no master list of actions. They describe each role and leave the actions to each scene.
+
 ## Running a scene
 
 1. **Scenes** tab, **Start**. Pick the party size. By default threat HP and point goals scale from the adventure's 4 PCs (5 PCs: x1.25). Tick or untick loading the right Nova Rush stat block and repairing the ship. Asteroid Field asks for the Diaspora Drifting result.

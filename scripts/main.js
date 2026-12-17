@@ -6,6 +6,7 @@
  */
 import { SHIPS, SCENES, DATA_VERSION } from "./data.js";
 import { TEMPLATES, buildFromTemplate, TEMPLATE_TABLE_NOTE } from "./templates.js";
+import { RULES_VERSION, RULES_NAME, rulesPages, actionHTML } from "./rules.js";
 
 const MOD = "sf2e-starship-combat";
 const FOLDER_NAME = "Guilt of the Grave World: Starships";
@@ -1312,6 +1313,8 @@ function crewSection(state) {
     html += `<div class="sfsc-role-head"><i class="${ROLE_ICONS[r.role] ?? "fa-solid fa-user"}"></i><span class="sfsc-role-name">${esc(label)}</span>`;
     if (state.glitch?.[r.slot]) html += `<span class="sfsc-chip bad" ${isGM ? `data-action="toggleStatus" data-actor="${r.slot}" data-key="glitch"` : ""}>Glitching 1</span>`;
     if (state.allsix === r.slot) html += `<span class="sfsc-chip good" title="Allsix: +${num(state.concierge?.allsix, 1)}">Allsix</span>`;
+    if (mine && r.actorId) html += `<button type="button" class="sfsc-small sfsc-myacts" data-action="stationCard" data-slot="${r.slot}" title="Everything this station can do"><i class="fa-solid fa-list"></i> My actions</button>`;
+    else html += `<a class="sfsc-icon" data-action="stationCard" data-slot="${r.slot}" title="What this station can do"><i class="fa-solid fa-circle-info"></i></a>`;
     html += `</div>`;
     if (isGM) {
       html += `<select data-change="setCrew" data-slot="${r.slot}"><option value="">Empty</option>`;
@@ -1464,6 +1467,8 @@ function makePanelClass() {
       position: { width: 860, height: 760 },
       actions: {
         sfscTab: StarshipPanel.#tab,
+        rules: () => openRules(),
+        stationCard: (e, t) => showStationCard(t.dataset.slot),
         nextRound: () => gm("nextRound"),
         runAll: () => gm("runAllRoutines"),
         runRoutine: (e, t) => gm("runRoutine", { actorId: t.dataset.actor }),
@@ -1514,7 +1519,9 @@ function makePanelClass() {
       if (isGM) {
         html += `<nav class="sfsc-tabs">` +
           [["scene", "Scene"], ["scenes", "Scenes"], ["ships", "Starships"]].map(([k, l]) => `<a data-action="sfscTab" data-tab="${k}" class="${this.tabName === k ? "active" : ""}">${l}</a>`).join("") +
-          `</nav>`;
+          `<a class="sfsc-rules" data-action="rules"><i class="fa-solid fa-book"></i> Rules</a></nav>`;
+      } else {
+        html += `<nav class="sfsc-tabs"><a class="active">Scene</a><a class="sfsc-rules" data-action="rules"><i class="fa-solid fa-book"></i> Rules</a></nav>`;
       }
       html += `<div class="sfsc-body">`;
       if (this.tabName === "scenes") html += scenesView();
@@ -1749,6 +1756,99 @@ async function newFromTemplateDialog() {
   const actor = await createFromTemplate({ source: res.source, level: num(res.level, 4), kind: res.kind, name: res.name?.trim() });
   if (actor) openShipEditor(actor);
   return actor;
+}
+
+/* ------------------------------------------------------------------ */
+/* Action library, rules journal and station cards                     */
+/* ------------------------------------------------------------------ */
+
+/** Every role action from the adventure's scenes and your own scenes, without duplicates. */
+function actionLibrary() {
+  const out = new Map();
+  const add = (scene, a) => {
+    const sig = `${a.name}|${JSON.stringify(a.outcomes ?? {})}|${JSON.stringify(a.checks ?? [])}`;
+    const e = out.get(sig) ?? { action: clone(a), scenes: [] };
+    if (!e.scenes.includes(scene.name)) e.scenes.push(scene.name);
+    out.set(sig, e);
+  };
+  for (const sc of SCENES) for (const a of sc.actions ?? []) add(sc, a);
+  for (const sc of getScenes()) for (const a of sc.actions ?? []) add(sc, a);
+  return [...out.values()];
+}
+
+async function openRules() {
+  let entry = game.journal?.find((j) => j.getFlag?.(MOD, "rules"));
+  if (game.user.isGM && (!entry || num(entry.getFlag(MOD, "rules")) < RULES_VERSION)) {
+    const pages = rulesPages(actionLibrary()).map((pg, i) => ({ name: pg.name, type: "text", sort: (i + 1) * 100, text: { content: pg.content, format: 1 } }));
+    const ownership = { default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER };
+    if (entry) {
+      const old = entry.pages?.map((pg) => pg.id) ?? [];
+      if (old.length) await entry.deleteEmbeddedDocuments("JournalEntryPage", old);
+      await entry.createEmbeddedDocuments("JournalEntryPage", pages);
+      await entry.update({ [`flags.${MOD}.rules`]: RULES_VERSION, ownership });
+    } else {
+      entry = await JournalEntry.create({ name: RULES_NAME, ownership, pages, flags: { [MOD]: { rules: RULES_VERSION } } });
+    }
+  }
+  if (!entry) return ui.notifications.warn("The GM hasn't opened the starship rules yet. Ask them to click Rules once.");
+  entry.sheet?.render(true);
+}
+
+/** A card with everything a station can do, with the seated PC's modifiers. */
+async function showStationCard(slot) {
+  const state = getState();
+  if (!state) return;
+  const r = state.roles.find((x) => x.slot === slot);
+  if (!r) return;
+  const actor = crewActor(state, slot);
+  const isConcierge = r.actorId === CONCIERGE;
+  const who = isConcierge ? "Captain Concierge" : actor?.name ?? "Empty";
+  const { mods } = crewModifiers(state, slot);
+  const extra = sumMods(mods);
+  const modFor = (skill) => {
+    const base = isConcierge ? num(state.concierge?.bonus, 7) : statMod(statisticFor(actor, skill));
+    return base === null ? null : base + extra;
+  };
+  const here = state.actions.filter((a) => (a.roles ?? []).includes(r.role));
+  let h = `<div class="sfsc-card-body"><p class="sfsc-sub">${esc(slotLabel(state, slot))}: ${esc(who)}${mods.length ? ` | ${mods.map((m) => `${esc(m.label)} ${signed(m.modifier)}`).join(", ")}` : ""}</p>`;
+  h += `<h3 class="sfsc-h">In this scene</h3>`;
+  if (r.role === "gunner") {
+    const player = game.actors.get(state.playerShip);
+    for (const w of shipOf(player)?.weapons ?? []) {
+      let atk;
+      if (typeof w.attack === "number" || /^\d+$/.test(String(w.attack))) atk = num(w.attack);
+      else if (isConcierge) atk = num(state.concierge?.bonus, 7);
+      else if (actor) atk = gunnerAttackModifiers(actor).reduce((t, m) => t + m.modifier, 0);
+      const total = atk === undefined ? null : atk + extra + num(state.gunnerBonus);
+      h += `<div class="sfsc-card-act"><strong>${esc(w.name)}</strong> <span class="sfsc-glyph">${actionGlyph(w.actions)}</span> Attack ${total === null ? "?" : signed(total)} vs AC. Damage ${esc(w.damage)} ${esc(w.damageType)}${(w.traits ?? []).length ? ` (${esc(w.traits.join(", "))})` : ""}.${w.area ? " One roll against each target you pick." : ""}</div>`;
+    }
+  }
+  if (!here.length && r.role !== "gunner") h += `<p>No actions for this station in this scene.</p>`;
+  for (const a of here) {
+    const checks = (a.checks ?? []).map((c) => {
+      const m = modFor(c.skill);
+      return `${esc(skillLabel(c.skill))} <strong>${m === null ? "n/a" : signed(m)}</strong> vs DC ${c.dc}`;
+    });
+    h += `<div class="sfsc-card-act"><strong>${esc(a.name)}</strong> <span class="sfsc-glyph">${actionGlyph(a.actions)}</span> ${esc(a.text)}`;
+    if (checks.length) h += `<br>${checks.join(" | ")}`;
+    for (const d of DEGREES.slice().reverse()) if (a.outcomes?.[d]?.text) h += `<br><span class="sfsc-deg-${d}">${DEGREE_LABEL[d]}</span> ${esc(a.outcomes[d].text)}`;
+    h += `</div>`;
+  }
+  const sigs = new Set(here.map((a) => a.name));
+  const elsewhere = actionLibrary().filter((e) => (e.action.roles ?? []).includes(r.role) && !sigs.has(e.action.name));
+  if (elsewhere.length) {
+    h += `<details><summary class="sfsc-h">Elsewhere in the adventure (${elsewhere.length})</summary><p class="sfsc-mini">Not in this scene. The GM can add them from the scene editor.</p>`;
+    h += elsewhere.map((e) => `<div class="sfsc-card-act dim">${actionHTML(e.action, { scenes: e.scenes })}</div>`).join("");
+    h += `</details>`;
+  }
+  h += `<p class="sfsc-mini">You also have 1 action left over each turn for something small.</p></div>`;
+  await foundry.applications.api.DialogV2.wait({
+    window: { title: `${ROLE_LABELS[r.role] ?? r.role}: what you can do`, icon: ROLE_ICONS[r.role] },
+    position: { width: 560 },
+    content: h,
+    buttons: [{ action: "ok", label: "Close", default: true }],
+    rejectClose: false
+  });
 }
 
 let PanelClass = null;
@@ -2140,7 +2240,8 @@ function makeSceneEditorClass() {
         save: SceneEditor.#save,
         addCounter: SceneEditor.#add("counters", () => ({ key: "points", label: "Points", goal: 5, side: "pc", scale: true, onGoal: "" })),
         addAction: SceneEditor.#add("actions", () => ({ id: fu().randomID(6).toLowerCase(), name: "New Action", actions: 2, roles: ["pilot"], checks: [{ skill: "piloting", dc: 15 }], text: "", outcomes: {} })),
-        remove: SceneEditor.#remove
+        remove: SceneEditor.#remove,
+        addFromLibrary: SceneEditor.#addFromLibrary
       }
     };
 
@@ -2253,7 +2354,10 @@ function makeSceneEditorClass() {
         }
         h += `</div>`;
       });
-      h += `<button type="button" data-action="addAction"><i class="fa-solid fa-plus"></i> Action</button></fieldset>`;
+      const lib = actionLibrary();
+      h += `<div class="sfsc-rowed"><button type="button" data-action="addAction"><i class="fa-solid fa-plus"></i> Blank action</button>`;
+      h += `<select name="libraryPick" class="grow">${lib.map((e, i) => `<option value="${i}">${esc(e.action.name)} (${esc((e.action.roles ?? []).map((r) => ROLE_LABELS[r] ?? r).join(", "))}) from ${esc(e.scenes.join(", "))}</option>`).join("")}</select>`;
+      h += `<button type="button" data-action="addFromLibrary"><i class="fa-solid fa-book-medical"></i> Add from library</button></div></fieldset>`;
       h += `</div><footer class="sfsc-ed-foot"><button type="button" data-action="save"><i class="fa-solid fa-floppy-disk"></i> Save scene</button></footer>`;
       return h;
     }
@@ -2278,6 +2382,18 @@ function makeSceneEditorClass() {
     static #remove(event, target) {
       this._syncDraft();
       this.draft[target.dataset.list]?.splice(num(target.dataset.index), 1);
+      this.render();
+    }
+
+    static #addFromLibrary() {
+      const pick = this.element?.querySelector('select[name="libraryPick"]')?.value;
+      this._syncDraft();
+      const entry = actionLibrary()[num(pick, -1)];
+      if (!entry) return;
+      const a = clone(entry.action);
+      if ((this.draft.actions ?? []).some((x) => x.id === a.id)) a.id = `${a.id}-${fu().randomID(4).toLowerCase()}`;
+      (this.draft.actions ??= []).push(a);
+      for (const role of a.roles ?? []) if (!(this.draft.roles ?? []).includes(role)) (this.draft.roles ??= []).push(role);
       this.render();
     }
 
@@ -2436,4 +2552,4 @@ Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
 });
 
 const flush = () => opChain;
-export { linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };
+export { actionLibrary, openRules, showStationCard, linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };
