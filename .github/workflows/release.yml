@@ -1,0 +1,59 @@
+name: Release
+
+# Publishes a GitHub release whenever the version in module.json goes up on main.
+# The zip holds the module files at its root. module.json is attached too so
+# Foundry's manifest URL (releases/latest/download/module.json) always works.
+
+on:
+  push:
+    branches: [main]
+    paths: [module.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: v
+        run: |
+          VERSION=$(jq -r .version module.json)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.v.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check download URL matches the version
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          jq -e --arg t "${{ steps.v.outputs.tag }}" '.download | contains("/download/" + $t + "/")' module.json \
+            || { echo "module.json download URL does not point at ${{ steps.v.outputs.tag }}"; exit 1; }
+
+      - name: Build zip
+        if: steps.check.outputs.exists == 'false'
+        run: git archive --format=zip -o sf2e-starship-combat.zip HEAD
+
+      - name: Publish release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.v.outputs.tag }}" \
+            module.json sf2e-starship-combat.zip \
+            --target "${{ github.sha }}" \
+            --title "${{ steps.v.outputs.tag }}" \
+            --notes "SF2e Starship Scenes ${{ steps.v.outputs.version }}. Install with the manifest URL https://github.com/Tirpety/sf2e-starship-combat/releases/latest/download/module.json"
