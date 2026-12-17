@@ -142,3 +142,26 @@
 .sfsc-card-body .sfsc-card-act.dim { opacity: .75; border-left-color: #888; }
 .sfsc-card-body .sfsc-card-act h3 { font-size: 13px; margin: 0; border: none; }
 .sfsc-card-body summary { cursor: pointer; }
+
+/* Hangar and shipyard */
+.sfsc-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
+.sfsc-hangar { display: flex; gap: 12px; background: var(--sfsc-panel); border: 1px solid var(--sfsc-line); border-radius: 6px; padding: 10px; margin-bottom: 8px; }
+.sfsc-hangar > img { width: 96px; height: 96px; object-fit: contain; border: none; flex: none; }
+.sfsc-hangar-body { flex: 1; min-width: 0; }
+.sfsc-shipyard .window-content { overflow-y: auto; padding: 10px; }
+.sfsc-yard-head { display: flex; gap: 10px; align-items: center; background: var(--sfsc-panel); border: 1px solid var(--sfsc-line); border-radius: 6px; padding: 8px; }
+.sfsc-yard-head > img { width: 72px; height: 72px; object-fit: contain; border: none; }
+.sfsc-yard-head > div:nth-child(2) { flex: 1; }
+.sfsc-yard-pay { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; font-size: 12px; }
+.sfsc-yard-pay select { max-width: 230px; }
+.sfsc-yard-tabs { margin-top: 10px; padding-left: 0; }
+.sfsc-yard-filter { display: flex; gap: 10px; align-items: center; margin: 6px 0; font-size: 12px; }
+.sfsc-yard-filter input[type="search"] { flex: 1; background: #0a101a; color: var(--sfsc-text); border: 1px solid var(--sfsc-line); border-radius: 3px; }
+.sfsc-shop-row { display: flex; align-items: center; gap: 10px; background: var(--sfsc-panel); border: 1px solid var(--sfsc-line); border-radius: 4px; padding: 6px 8px; }
+.sfsc-shop-row > i { width: 28px; text-align: center; font-size: 18px; color: var(--sfsc-accent); }
+.sfsc-shop-row > div:nth-child(2) { flex: 1; min-width: 0; }
+.sfsc-shop-row.blocked { opacity: .6; }
+.sfsc-shop-row.installed { border-color: var(--sfsc-good); }
+.sfsc-shop-row.installed > i { color: var(--sfsc-good); }
+.sfsc-price { text-align: right; font-weight: 700; color: var(--sfsc-warn); min-width: 80px; font-size: 12px; }
+.sfsc-chip i { font-size: 10px; }

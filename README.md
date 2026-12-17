@@ -49,6 +49,23 @@ Ships with no statistics in the adventure are there as description-only entries:
 
 The scenes only carry the actions the adventure prints for them. GM Core's cinematic rules have no master list of actions. They describe each role and leave the actions to each scene.
 
+## Hangar, shipyard and repairs
+
+The **Hangar** tab (GM and players) lists the crew's starships. The GM's Starships tab has the same buttons on each crew ship.
+
+- **Shipyard** opens a shop like buying gear for a character. Pick who pays (your own PC or the party actor), browse by Defenses, Hull and systems, Weapons or Crew stations, search, and click Buy. Upgrades up to the higher of party level and ship level are shown. Tick Show higher levels to browse the rest.
+- One upgrade per line. Buying a better one trades the old one in for half what it cost. **Sell** removes an upgrade and pays back half.
+- Upgrades sit on top of the ship's base numbers. Loading the Chapter 4 Nova Rush stat block keeps them. Your own actor's sheet is never changed. Station upgrades and Targeting add item bonuses to crew checks and gunner attacks.
+- **Repair** pays the dock crew to patch hull: (2 x ship level + 2) credits per point. Shields come back for free.
+- Players can only shop while the ship is docked. A ship leaves port when a scene starts. The GM clicks **Dock at port** when it lands. Players can't shop for another player's PC. Anyone who plays a party member can spend the party's credits.
+- Settings: players can shop (on/off), upgrade price multiplier, repair price multiplier.
+
+The upgrade list is homebrew. SF2e has no price list for starship upgrades in cinematic scenes. Prices use the permanent item price for each level in credits.
+
+## Ship art
+
+The ships, frames and hazards have painted top-down token art drawn for this module (the source is in `tools/ship-art`). Actors you already had keep their own art. Stand-ins made by older versions get the new art on the first load.
+
 ## Running a scene
 
 1. **Scenes** tab, **Start**. Pick the party size. By default threat HP and point goals scale from the adventure's 4 PCs (5 PCs: x1.25). Tick or untick loading the right Nova Rush stat block and repairing the ship. Asteroid Field asks for the Diaspora Drifting result.

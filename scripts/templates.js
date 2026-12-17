@@ -66,7 +66,7 @@ const ALL_ROLES = ["captain", "engineer", "gunner", "gunner", "magic-officer", "
 /** Frame templates. Tiers are table columns. */
 export const TEMPLATES = [
   {
-    key: "fighter", label: "Fighter", img: "fighter.svg", size: "huge",
+    key: "fighter", label: "Fighter", img: "fighter.webp", size: "huge",
     blurb: "Small and quick. Hard to hit and easy to break. Often flies in packs.",
     ac: "extreme", saves: { fortitude: "low", reflex: "high", will: null }, hp: "low", shields: "min",
     roles: ["pilot", "gunner"],
@@ -74,7 +74,7 @@ export const TEMPLATES = [
     threat: { skill: "piloting", skillTier: "high", step: "dogfight" }
   },
   {
-    key: "shuttle", label: "Shuttle", img: "shuttle.svg", size: "huge",
+    key: "shuttle", label: "Shuttle", img: "shuttle.webp", size: "huge",
     blurb: "A short-haul ferry. Thin hull and a single light gun if any.",
     ac: "moderate", saves: { fortitude: "moderate", reflex: "moderate", will: null }, hp: "low", shields: "min",
     roles: ["pilot", "engineer", "gunner", "science-officer"],
@@ -82,7 +82,7 @@ export const TEMPLATES = [
     threat: { skill: "piloting", skillTier: "moderate", step: "dogfight" }
   },
   {
-    key: "explorer", label: "Explorer", img: "explorer.svg", size: "grg",
+    key: "explorer", label: "Explorer", img: "explorer.webp", size: "grg",
     blurb: "A balanced crew ship with room for every role. The Nova Rush is one.",
     ac: "moderate", saves: { fortitude: "high", reflex: "moderate", will: "low" }, hp: "high", shields: "max",
     roles: ALL_ROLES,
@@ -93,7 +93,7 @@ export const TEMPLATES = [
     threat: { skill: "computers", skillTier: "high", step: "scan" }
   },
   {
-    key: "transport", label: "Transport", img: "capital.svg", size: "grg",
+    key: "transport", label: "Transport", img: "transport.webp", size: "grg",
     blurb: "A slow hauler with a thick hull and strong shields. Not built to dodge.",
     ac: "low", saves: { fortitude: "extreme", reflex: "low", will: null }, hp: "high", shields: "max",
     roles: ["captain", "engineer", "gunner", "pilot", "science-officer"],
@@ -101,7 +101,7 @@ export const TEMPLATES = [
     threat: { skill: "piloting", skillTier: "moderate", step: "scan" }
   },
   {
-    key: "cruiser", label: "Cruiser", img: "cruiser.svg", size: "grg",
+    key: "cruiser", label: "Cruiser", img: "cruiser.webp", size: "grg",
     blurb: "A warship built around one big gun and a sharp crew. The Amaranth is one.",
     ac: "high", saves: { fortitude: "high", reflex: "low", will: null }, hp: "moderate", shields: "min",
     roles: ALL_ROLES,
@@ -109,7 +109,7 @@ export const TEMPLATES = [
     threat: { skill: "arcana", skillTier: "extreme", step: "scan" }
   },
   {
-    key: "battleship", label: "Battleship", img: "capital.svg", size: "grg",
+    key: "battleship", label: "Battleship", img: "battleship.webp", size: "grg",
     blurb: "A flying fortress. Huge hull, heavy shields and two batteries. Too big to turn quickly.",
     ac: "high", saves: { fortitude: "extreme", reflex: "terrible", will: null }, hp: "high", shields: "max",
     roles: ALL_ROLES,
@@ -120,14 +120,14 @@ export const TEMPLATES = [
     threat: { skill: "computers", skillTier: "high", step: "scan", actions: 3, extraStrike: "flak" }
   },
   {
-    key: "drone-swarm", label: "Drone Swarm", img: "drones.svg", size: "grg", threatOnly: true,
+    key: "drone-swarm", label: "Drone Swarm", img: "drone-swarm.webp", size: "grg", threatOnly: true,
     blurb: "Sensor drones that raise an alert and snipe at what they find. Pair with an Alert counter.",
     ac: "high", saves: { fortitude: "low", reflex: "moderate", will: null }, hp: "low", shields: "none",
     weapons: [{ id: "zap", name: "Drone Beam", dmg: "moderate", type: "electricity" }],
     threat: { skill: "perception", skillTier: "extreme", step: "alert" }
   },
   {
-    key: "debris-field", label: "Debris Field (hazard)", img: "asteroids.svg", size: "grg", threatOnly: true, hazard: true,
+    key: "debris-field", label: "Debris Field (hazard)", img: "debris.webp", size: "grg", threatOnly: true, hazard: true,
     blurb: "Rocks or wreckage that batter every ship each round. A pilot can dodge it.",
     ac: null, saves: { fortitude: null, reflex: null, will: null }, hp: null, shields: "none",
     weapons: [],

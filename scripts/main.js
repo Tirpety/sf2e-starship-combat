@@ -7,6 +7,7 @@
 import { SHIPS, SCENES, DATA_VERSION } from "./data.js";
 import { TEMPLATES, buildFromTemplate, TEMPLATE_TABLE_NOTE } from "./templates.js";
 import { RULES_VERSION, RULES_NAME, rulesPages, actionHTML } from "./rules.js";
+import { UPGRADES, CATEGORIES, upgradeByKey, effectText, applyUpgrades, repairRate } from "./upgrades.js";
 
 const MOD = "sf2e-starship-combat";
 const FOLDER_NAME = "Guilt of the Grave World: Starships";
@@ -114,7 +115,10 @@ const checksText = (checks) => (checks ?? []).map((c) => `${c.skill} ${c.dc}`).j
 /* Data access                                                         */
 /* ------------------------------------------------------------------ */
 
-const shipOf = (actor) => actor?.getFlag?.(MOD, "ship") ?? null;
+/** The stored ship data, without upgrades. Use this when writing the flag back. */
+const rawShipOf = (actor) => actor?.getFlag?.(MOD, "ship") ?? null;
+/** The ship as it plays: stored data plus installed upgrades. */
+const shipOf = (actor) => applyUpgrades(rawShipOf(actor));
 const isShip = (actor) => !!shipOf(actor);
 const allShips = () => game.actors.filter((a) => isShip(a));
 const shipByKey = (key) => game.actors.find((a) => shipOf(a)?.key === key) ?? null;
@@ -259,6 +263,51 @@ async function linkTokens(actor) {
   return n;
 }
 
+/* Ship art. Version 1.4 replaced the flat SVG icons with painted webp tokens. */
+const ART_VERSION = 1;
+const OLD_ART = { explorer: "explorer", cruiser: "cruiser", fighter: "fighter", "fighter-bone": "bone-fighter", drones: "drone-swarm", asteroids: "asteroids", target: "holo-target", capital: "transport", shuttle: "shuttle" };
+const OLD_ART_RE = new RegExp(`^modules/${MOD}/assets/ships/([\\w-]+)\\.svg$`);
+
+function newArtFor(oldImg, ship) {
+  const m = String(oldImg ?? "").match(OLD_ART_RE);
+  if (!m) return null;
+  const def = ship?.key ? SHIPS.find((d) => d.key === ship.key) : null;
+  if (def?.img) return def.img;
+  const tpl = ship?.template?.key ? TEMPLATES.find((t) => t.key === ship.template.key) : null;
+  if (tpl?.img) return `modules/${MOD}/assets/ships/${tpl.img}`;
+  return OLD_ART[m[1]] ? `modules/${MOD}/assets/ships/${OLD_ART[m[1]]}.webp` : null;
+}
+
+/** Swap old module icons for the new art on actors, their tokens and saved templates. Own art is never touched. */
+async function refreshShipArt() {
+  let n = 0;
+  for (const a of game.actors) {
+    const img = newArtFor(a.img, rawShipOf(a));
+    if (!img) continue;
+    const update = { img };
+    if (!a.prototypeToken?.texture?.src || OLD_ART_RE.test(a.prototypeToken.texture.src)) update["prototypeToken.texture.src"] = img;
+    await a.update(update);
+    n++;
+    for (const scene of game.scenes ?? []) {
+      const ups = (scene.tokens ?? []).filter((t) => t.actorId === a.id && OLD_ART_RE.test(t.texture?.src ?? "")).map((t) => ({ _id: t.id, "texture.src": img }));
+      if (ups.length) await scene.updateEmbeddedDocuments("Token", ups);
+    }
+  }
+  const tpls = getList("templates");
+  let changed = false;
+  for (const t of tpls) {
+    const img = newArtFor(t.img, t);
+    if (img) {
+      t.img = img;
+      changed = true;
+    }
+  }
+  if (changed) await setList("templates", tpls);
+  await game.settings.set(MOD, "artVersion", ART_VERSION);
+  if (n) ui.notifications.info(`Starship Scenes: new art for ${n} starship actors.`);
+  return n;
+}
+
 /** Find a compendium actor by name. Returns its data ready to create, or null. */
 async function findInCompendiums(names) {
   for (const pack of game.packs ?? []) {
@@ -307,7 +356,7 @@ async function importAdventureData({ quiet = false, overwriteScenes = false, use
     if (existing) {
       const ours = existing.type === "vehicle" && shipOf(existing)?.linked !== true;
       if (ours && worldMatch) {
-        await worldMatch.update({ [`flags.${MOD}.ship`]: { ...clone(shipOf(existing)), linked: true } });
+        await worldMatch.update({ [`flags.${MOD}.ship`]: { ...clone(rawShipOf(existing)), linked: true } });
         await existing.update({ [`flags.${MOD}.-=ship`]: null });
         tokensLinked += await linkTokens(worldMatch);
         usedThisRun.add(worldMatch.id);
@@ -427,6 +476,84 @@ async function linkActorDialog() {
   ui.notifications.info(`${actor.name} is now a starship.${n ? ` ${n} placed tokens now follow the actor.` : ""}`);
   openShipEditor(actor);
   return actor;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shipyard helpers                                                    */
+/* ------------------------------------------------------------------ */
+
+const installedUpgrades = (ship) => (Array.isArray(ship?.upgrades) ? ship.upgrades : []).map((x) => (typeof x === "string" ? { key: x, paid: 0 } : x)).filter((x) => x?.key);
+const priceMult = (key) => Math.max(0, num(game.settings.get(MOD, key), 1));
+const upgradePrice = (u) => Math.round(num(u.price) * priceMult("upgradePriceMult"));
+const shipLevel = (actor) => num(shipOf(actor)?.level ?? actor?.system?.details?.level?.value, 1);
+const repairCost = (actor) => Math.max(1, Math.round(repairRate(shipLevel(actor)) * priceMult("repairPriceMult")));
+const isDocked = (actor) => shipOf(actor)?.docked !== false;
+
+/** Credits an actor can spend. SF2e keeps credits on credsticks; the inventory adds them up. */
+function creditsOf(actor) {
+  const c = actor?.inventory?.currency;
+  if (!c) return 0;
+  if (Number.isFinite(c.copperValue)) return Math.floor(c.copperValue / 10);
+  return num(c.credits) + num(c.sp) + num(c.upb);
+}
+
+async function spendCredits(actor, amount) {
+  if (!actor?.inventory?.removeCurrency) return false;
+  if (creditsOf(actor) < amount) return false;
+  const ok = await actor.inventory.removeCurrency({ credits: amount }, { byValue: true });
+  return ok !== false;
+}
+
+/** The party actor's purse is open to anyone who plays one of its members. */
+function canUseWallet(user, actor) {
+  if (!user || !actor) return false;
+  if (user.isGM) return true;
+  if (actor.testUserPermission?.(user, "OWNER")) return true;
+  if (actor.type === "party") return (actor.members ?? []).some((m) => m?.testUserPermission?.(user, "OWNER"));
+  return false;
+}
+
+function walletsFor(user = game.user) {
+  const list = game.actors.filter((a) => (a.type === "party" || (a.type === "character" && a.hasPlayerOwner)) && canUseWallet(user, a));
+  const mine = user.character?.id;
+  return list.sort((a, b) => (a.id === mine ? -1 : b.id === mine ? 1 : a.type === "party" ? -1 : b.type === "party" ? 1 : a.name.localeCompare(b.name)));
+}
+
+/** Why this user can't shop for this ship right now, or null. */
+function shopBlocked(ship, user) {
+  const s = shipOf(ship);
+  if (!s) return "That is not a starship.";
+  if (user?.isGM) return null;
+  if (s.kind !== "player") return "Only the crew's own starship can be upgraded or repaired.";
+  if (!game.settings.get(MOD, "playerShop")) return "The GM handles upgrades and repairs.";
+  if (!isDocked(ship)) return `${ship.name} is not docked at a port.`;
+  const st = getState();
+  if (st?.playerShip === ship.id) return "Not during a starship scene.";
+  return null;
+}
+
+function notifyUser(userId, message) {
+  if (userId === game.user.id) return ui.notifications.warn(message);
+  game.socket.emit(SOCKET, { op: "notify", userId, message });
+}
+
+/** Save the ship's data and move max hull and shields with any upgrade change. */
+async function writeShipKeepingHull(actor, stored, before) {
+  const after = applyUpgrades(stored);
+  const hp = hpOf(actor);
+  const dHp = num(after.hp) - num(before?.hp);
+  const update = { [`flags.${MOD}.ship.upgrades`]: stored.upgrades };
+  if (dHp) {
+    update["system.attributes.hp.max"] = Math.max(0, hp.max + dHp);
+    update["system.attributes.hp.value"] = Math.max(0, Math.min(hp.max + dHp, hp.value + Math.max(0, dHp)));
+  }
+  const sMax = num(after.shields?.max);
+  if (hp.temp > sMax || num(after.shields?.max) > num(before?.shields?.max)) update["system.attributes.hp.temp"] = Math.min(sMax, Math.max(hp.temp, hp.temp + sMax - num(before?.shields?.max)));
+  if (!stored.linked) {
+    if (after.ac !== null && after.ac !== undefined) update["system.attributes.ac.value"] = num(after.ac);
+    if (after.saves?.fortitude !== null && after.saves?.fortitude !== undefined) update["system.saves.fortitude.value"] = num(after.saves.fortitude);
+  }
+  await actor.update(update);
 }
 
 /* ------------------------------------------------------------------ */
@@ -730,12 +857,15 @@ const OPS = {
     const scale = cfg.scale && n !== 4 ? n / 4 : 1;
 
     // Player ship: load the stat profile and repair.
-    let pShip = clone(shipOf(player));
-    if (cfg.applyProfile && scene.playerProfile && pShip.profiles?.[scene.playerProfile]) {
-      const { label, ...prof } = pShip.profiles[scene.playerProfile];
-      pShip = { ...pShip, ...clone(prof), activeProfile: scene.playerProfile };
+    let stored = clone(rawShipOf(player));
+    if (cfg.applyProfile && scene.playerProfile && stored.profiles?.[scene.playerProfile]) {
+      const { label, ...prof } = stored.profiles[scene.playerProfile];
+      stored = { ...stored, ...clone(prof), activeProfile: scene.playerProfile };
     }
-    const pUpdate = { [`flags.${MOD}.ship`]: pShip, "system.attributes.hp.max": num(pShip.hp) };
+    // The ship leaves port when the scene starts.
+    stored.docked = false;
+    const pShip = applyUpgrades(stored);
+    const pUpdate = { [`flags.${MOD}.ship`]: stored, "system.attributes.hp.max": num(pShip.hp) };
     if (!pShip.linked) {
       // Our own stand-in vehicle mirrors the stat block. A linked actor keeps its own sheet.
       Object.assign(pUpdate, {
@@ -870,6 +1000,95 @@ const OPS = {
     const cap = field === "temp" ? Math.max(num(shipOf(a)?.shields?.max), cur) : hp.max;
     const next = value !== undefined ? num(value) : Math.max(0, Math.min(cap + (field === "temp" ? 99 : 0), cur + num(delta)));
     await a.update({ [path]: Math.max(0, next) });
+  },
+
+  /* Shipyard: upgrades and port repairs. Payment and changes both happen here on the GM's client. */
+
+  async buyUpgrade({ actorId, key, payerId }, userId) {
+    const user = game.users.get(userId);
+    const ship = game.actors.get(actorId);
+    const u = upgradeByKey(key);
+    if (!ship || !u) return;
+    const why = shopBlocked(ship, user);
+    if (why) return notifyUser(userId, why);
+    const stored = clone(rawShipOf(ship));
+    const installed = installedUpgrades(stored);
+    if (installed.some((x) => x.key === key)) return notifyUser(userId, `${ship.name} already has ${u.name}.`);
+    const old = installed.find((x) => upgradeByKey(x.key)?.group === u.group);
+    if (old && upgradeByKey(old.key)?.tier > u.tier && !user?.isGM) return notifyUser(userId, `${ship.name} already has something better than ${u.name}.`);
+    if (u.level > shopLevel(ship) && !user?.isGM) return notifyUser(userId, `${u.name} is too high a level for this crew.`);
+    const tradeIn = old ? Math.floor(num(old.paid) / 2) : 0;
+    const price = upgradePrice(u);
+    const cost = Math.max(0, price - tradeIn);
+    const payer = payerId ? game.actors.get(payerId) : null;
+    if (cost > 0) {
+      if (!payer) return notifyUser(userId, "Pick who pays.");
+      if (!canUseWallet(user, payer)) return notifyUser(userId, `You can't spend ${payer.name}'s credits.`);
+      const paid = await spendCredits(payer, cost);
+      if (!paid) return notifyUser(userId, `${payer.name} can't afford ${cost} credits.`);
+    }
+    const before = applyUpgrades(stored);
+    stored.upgrades = installed.filter((x) => x !== old).concat([{ key, paid: price, payer: payer?.name ?? "" }]);
+    await writeShipKeepingHull(ship, stored, before);
+    const name = user?.character?.name ?? user?.name ?? "Someone";
+    await chat(
+      `<h3>Shipyard: ${esc(ship.name)}</h3><p>${esc(name)} installs <strong>${esc(u.name)}</strong> (${esc(effectText(u))}).</p>` +
+        `<p class="sfsc-mini">${cost} credits${payer ? ` from ${esc(payer.name)}` : ""}${old ? `. Traded in ${esc(upgradeByKey(old.key)?.name)} for ${tradeIn}` : ""}.</p>`,
+      { alias: ship.name }
+    );
+  },
+
+  async sellUpgrade({ actorId, key, payerId }, userId) {
+    const user = game.users.get(userId);
+    const ship = game.actors.get(actorId);
+    if (!ship) return;
+    const why = shopBlocked(ship, user);
+    if (why) return notifyUser(userId, why);
+    const stored = clone(rawShipOf(ship));
+    const installed = installedUpgrades(stored);
+    const entry = installed.find((x) => x.key === key);
+    if (!entry) return;
+    const refund = Math.floor(num(entry.paid) / 2);
+    const payer = payerId ? game.actors.get(payerId) : null;
+    if (refund > 0 && payer && canUseWallet(user, payer)) await payer.inventory?.addCurrency?.({ credits: refund });
+    const before = applyUpgrades(stored);
+    stored.upgrades = installed.filter((x) => x !== entry);
+    await writeShipKeepingHull(ship, stored, before);
+    const u = upgradeByKey(key);
+    await chat(`<h3>Shipyard: ${esc(ship.name)}</h3><p>${esc(u?.name ?? key)} is removed${refund && payer ? ` and sold for ${refund} credits to ${esc(payer.name)}` : ""}.</p>`, { alias: ship.name });
+  },
+
+  async repairShip({ actorId, amount, payerId }, userId) {
+    const user = game.users.get(userId);
+    const ship = game.actors.get(actorId);
+    if (!ship) return;
+    const why = shopBlocked(ship, user);
+    if (why) return notifyUser(userId, why);
+    const hp = hpOf(ship);
+    const pts = Math.max(0, Math.min(hp.max - hp.value, Math.round(num(amount))));
+    if (!pts) return notifyUser(userId, `${ship.name} needs no repairs.`);
+    const cost = pts * repairCost(ship);
+    const payer = payerId ? game.actors.get(payerId) : null;
+    if (cost > 0) {
+      if (!payer) return notifyUser(userId, "Pick who pays.");
+      if (!canUseWallet(user, payer)) return notifyUser(userId, `You can't spend ${payer.name}'s credits.`);
+      const paid = await spendCredits(payer, cost);
+      if (!paid) return notifyUser(userId, `${payer.name} can't afford ${cost} credits.`);
+    }
+    const full = shipOf(ship);
+    await ship.update({ "system.attributes.hp.value": hp.value + pts, "system.attributes.hp.temp": Math.max(hp.temp, num(full?.shields?.max)) });
+    await chat(
+      `<h3>Port repairs: ${esc(ship.name)}</h3><p>The dock crew patch ${pts} hull. ${esc(ship.name)} is at ${hp.value + pts}/${hp.max}${hp.value + pts >= hp.max ? " and good as new" : ""}.</p>` +
+        `<p class="sfsc-mini">${cost} credits${payer ? ` from ${esc(payer.name)}` : ""}.</p>`,
+      { alias: ship.name }
+    );
+  },
+
+  async setDocked({ actorId, docked }, userId) {
+    if (!game.users.get(userId)?.isGM) return;
+    const ship = game.actors.get(actorId);
+    if (!ship) return;
+    await ship.update({ [`flags.${MOD}.ship.docked`]: !!docked });
   },
 
   async toggleStatus({ actorId, key, value }) {
@@ -1023,6 +1242,10 @@ function crewModifiers(state, slot, { gunner = false } = {}) {
     mods.push({ slug: "inspire-crew-fail", label: "Rattled crew", modifier: -1, type: "status" });
     consumed.penalty = true;
   }
+  const upg = shipOf(game.actors.get(state.playerShip))?.upgradeBonus;
+  const role = state.roles?.find((x) => x.slot === slot)?.role;
+  if (upg?.role?.[role]) mods.push({ slug: "station-upgrade", label: "Station upgrade", modifier: num(upg.role[role]), type: "item" });
+  if (gunner && upg?.attack) mods.push({ slug: "targeting-upgrade", label: "Targeting upgrade", modifier: num(upg.attack), type: "item" });
   if (gunner && num(state.gunnerBonus) > 0) {
     mods.push({ slug: "scan-lock", label: "Scan lock", modifier: num(state.gunnerBonus), type: "circumstance" });
     consumed.gunner = true;
@@ -1439,7 +1662,8 @@ function shipsView() {
       const s = shipOf(a);
       const hp = hpOf(a);
       html += `<div class="sfsc-item"><img src="${esc(a.img)}" alt=""><div><div class="sfsc-item-name">${esc(a.name)}${s.linked ? ` <span class="sfsc-chip" title="Your own actor">${esc(a.type)}</span>` : ""}</div><div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${hp.max ? `HP ${hp.value}/${hp.max} | ` : ""}${(s.weapons ?? []).map((w) => esc(w.name)).join(", ") || "no weapons"}</div></div>`;
-      html += `<div class="sfsc-btns"><button type="button" data-action="editShip" data-actor="${a.id}" title="Edit"><i class="fa-solid fa-sliders"></i></button><button type="button" data-action="openSheet" data-actor="${a.id}" title="Actor sheet"><i class="fa-solid fa-id-card"></i></button></div></div>`;
+      const yard = kind === "player" ? `<button type="button" data-action="openShipyard" data-actor="${a.id}" title="Shipyard: buy upgrades"><i class="fa-solid fa-store"></i></button><button type="button" data-action="repairShip" data-actor="${a.id}" title="Port repairs for credits"><i class="fa-solid fa-wrench"></i></button>` : "";
+      html += `<div class="sfsc-btns">${yard}<button type="button" data-action="editShip" data-actor="${a.id}" title="Edit"><i class="fa-solid fa-sliders"></i></button><button type="button" data-action="openSheet" data-actor="${a.id}" title="Actor sheet"><i class="fa-solid fa-id-card"></i></button></div></div>`;
     }
     html += `</div>`;
   }
@@ -1454,6 +1678,238 @@ function shipsView() {
   html += `<div class="sfsc-btns sfsc-foot"><button type="button" data-action="newFromTemplate"><i class="fa-solid fa-shapes"></i> New from template</button><button type="button" data-action="linkActor"><i class="fa-solid fa-link"></i> Use an existing actor</button></div>`;
   html += `<div class="sfsc-btns sfsc-foot"><button type="button" data-action="newShip" data-kind="player"><i class="fa-solid fa-plus"></i> New crew ship</button><button type="button" data-action="newShip" data-kind="threat"><i class="fa-solid fa-plus"></i> New threat</button><button type="button" data-action="newShip" data-kind="ally"><i class="fa-solid fa-plus"></i> New other ship</button></div>`;
   return html;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hangar and shipyard                                                 */
+/* ------------------------------------------------------------------ */
+
+function partyLevel() {
+  const pcs = game.actors.filter((a) => a.type === "character" && a.hasPlayerOwner);
+  const lv = pcs.map((a) => num(a.system?.details?.level?.value ?? a.level));
+  return lv.length ? Math.max(...lv) : null;
+}
+/** Highest upgrade level the crew can buy: the higher of party level and ship level. */
+const shopLevel = (ship) => Math.max(partyLevel() ?? -1, shipLevel(ship));
+
+function hangarView() {
+  const ships = allShips().filter((a) => shipOf(a).kind === "player").sort((a, b) => a.name.localeCompare(b.name));
+  let html = `<p class="sfsc-mini">The crew's starships. Buy upgrades at a shipyard and pay the dock crew to patch the hull. ${game.user.isGM ? "Players can do this while a ship is docked." : "Your ship must be docked at a port."}</p>`;
+  if (!ships.length) return html + `<p class="sfsc-mini">No crew starship yet.</p>`;
+  for (const a of ships) html += hangarCard(a);
+  return html;
+}
+
+function hangarCard(a) {
+  const s = shipOf(a);
+  const hp = hpOf(a);
+  const docked = isDocked(a);
+  const blocked = shopBlocked(a, game.user);
+  const ups = installedUpgrades(s).map((x) => upgradeByKey(x.key)).filter(Boolean);
+  let html = `<div class="sfsc-hangar"><img src="${esc(a.img)}" alt=""><div class="sfsc-hangar-body">`;
+  html += `<div class="sfsc-item-name">${esc(a.name)} <span class="sfsc-chip">level ${esc(s.level ?? "?")}</span> <span class="sfsc-chip ${docked ? "good" : ""}">${docked ? "Docked" : "In space"}</span></div>`;
+  html += `<div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${["fortitude", "reflex", "will"].filter((k) => s.saves?.[k] !== null && s.saves?.[k] !== undefined).map((k) => `${k[0].toUpperCase()}${k.slice(1, 4)} ${signed(num(s.saves[k]))}`).join(" ")} | Shields ${num(s.shields?.max)} (regen ${num(s.shields?.regen)})</div>`;
+  html += `<div class="sfsc-row">Hull ${bar(hp.value, hp.max, "hp")}</div>`;
+  html += `<div class="sfsc-chips">${ups.length ? ups.map((u) => `<span class="sfsc-chip good" title="${esc(effectText(u))}"><i class="${esc(u.icon)}"></i> ${esc(u.name)}</span>`).join("") : `<span class="sfsc-mini">No upgrades installed.</span>`}</div>`;
+  html += `<div class="sfsc-btns">`;
+  html += `<button type="button" data-action="openShipyard" data-actor="${a.id}" ${blocked ? `title="${esc(blocked)}"` : ""}><i class="fa-solid fa-store"></i> Shipyard</button>`;
+  html += `<button type="button" data-action="repairShip" data-actor="${a.id}" ${hp.value >= hp.max ? "disabled" : ""} ${blocked ? `title="${esc(blocked)}"` : ""}><i class="fa-solid fa-wrench"></i> Repair${hp.value < hp.max ? ` (${(hp.max - hp.value) * repairCost(a)} cr)` : ""}</button>`;
+  if (game.user.isGM) html += `<button type="button" data-action="toggleDock" data-actor="${a.id}"><i class="fa-solid fa-anchor"></i> ${docked ? "Leave port" : "Dock at port"}</button>`;
+  html += `</div></div></div>`;
+  return html;
+}
+
+function walletOptions(selected, user = game.user) {
+  const list = walletsFor(user);
+  return list.map((w) => `<option value="${w.id}" ${w.id === selected ? "selected" : ""}>${esc(w.name)}${w.type === "party" ? " (party)" : ""}: ${creditsOf(w)} credits</option>`).join("");
+}
+
+async function repairDialog(actor) {
+  if (!actor) return;
+  const why = shopBlocked(actor, game.user);
+  if (why) return ui.notifications.warn(why);
+  const hp = hpOf(actor);
+  const missing = hp.max - hp.value;
+  if (missing <= 0) return ui.notifications.info(`${actor.name} needs no repairs.`);
+  const rate = repairCost(actor);
+  const wallets = walletsFor();
+  if (!wallets.length) return ui.notifications.warn("You have no character or party with credits to pay.");
+  const first = wallets[0];
+  const affordable = Math.min(missing, Math.floor(creditsOf(first) / rate));
+  const content =
+    `<p>The dock crew charge <strong>${rate} credits</strong> per hull point. ${esc(actor.name)} is at ${hp.value}/${hp.max}. A full repair costs <strong>${missing * rate}</strong> credits.</p>` +
+    `<label class="sfsc-opt">Paid by <select name="payer">${walletOptions(first.id)}</select></label>` +
+    `<label class="sfsc-opt">Hull to repair <input type="number" name="amount" value="${affordable > 0 ? affordable : missing}" min="1" max="${missing}"></label>`;
+  const res = await pickDialog({ title: `Port repairs: ${actor.name}`, okLabel: "Repair", content });
+  if (!res || res === "cancel") return;
+  await gm("repairShip", { actorId: actor.id, amount: num(res.amount), payerId: res.payer });
+}
+
+let shipyard = null;
+let ShipyardClass = null;
+
+function openShipyard(actor) {
+  if (!actor) return;
+  const why = shopBlocked(actor, game.user);
+  if (why) return ui.notifications.warn(why);
+  ShipyardClass ??= makeShipyardClass();
+  if (shipyard && shipyard.actorId !== actor.id) shipyard.close();
+  if (!shipyard || shipyard.actorId !== actor.id) shipyard = new ShipyardClass({ actorId: actor.id });
+  shipyard.render(true);
+  return shipyard;
+}
+
+function shipyardHTML(app) {
+  const a = game.actors.get(app.actorId);
+  if (!a) return `<p>The starship is gone.</p>`;
+  const s = shipOf(a);
+  const hp = hpOf(a);
+  const wallets = walletsFor();
+  if (!wallets.some((w) => w.id === app.payerId)) app.payerId = wallets[0]?.id ?? null;
+  const payer = game.actors.get(app.payerId);
+  const funds = payer ? creditsOf(payer) : 0;
+  const maxLv = shopLevel(a);
+  const installed = installedUpgrades(rawShipOf(a));
+  const byGroup = Object.fromEntries(installed.map((x) => [upgradeByKey(x.key)?.group, x]));
+  const isGM = game.user.isGM;
+
+  let html = `<div class="sfsc-yard-head"><img src="${esc(a.img)}" alt=""><div><div class="sfsc-item-name">${esc(a.name)}</div>`;
+  html += `<div class="sfsc-mini">Level ${esc(s.level)} | AC ${esc(s.ac)} | Shields ${num(s.shields?.max)} | Upgrades up to level ${maxLv}</div>`;
+  html += `<div class="sfsc-row">Hull ${bar(hp.value, hp.max, "hp")}</div></div>`;
+  html += `<div class="sfsc-yard-pay"><label>Paid by <select name="payer" data-change="payer">${walletOptions(app.payerId)}</select></label>`;
+  html += `<button type="button" data-action="repair" ${hp.value >= hp.max ? "disabled" : ""}><i class="fa-solid fa-wrench"></i> Repair hull</button></div></div>`;
+  if (!wallets.length) html += `<p class="sfsc-bad">You have no character or party to pay with.</p>`;
+
+  html += `<h3 class="sfsc-h">Installed</h3><div class="sfsc-list">`;
+  if (!installed.length) html += `<p class="sfsc-mini">Nothing yet.</p>`;
+  for (const x of installed) {
+    const u = upgradeByKey(x.key);
+    if (!u) continue;
+    html += `<div class="sfsc-shop-row installed"><i class="${esc(u.icon)}"></i><div><div class="sfsc-item-name">${esc(u.name)} <span class="sfsc-chip">level ${u.level}</span></div><div class="sfsc-mini">${esc(effectText(u))}</div></div>`;
+    html += `<div class="sfsc-price">Sells for ${Math.floor(num(x.paid) / 2)}</div><button type="button" data-action="sell" data-key="${esc(u.key)}" title="Remove and sell for half what it cost"><i class="fa-solid fa-right-from-bracket"></i> Sell</button></div>`;
+  }
+  html += `</div>`;
+
+  html += `<nav class="sfsc-tabs sfsc-yard-tabs">` + [["all", "All"], ...Object.entries(CATEGORIES).map(([k, c]) => [k, c.label])]
+    .map(([k, l]) => `<a data-action="category" data-cat="${k}" class="${app.category === k ? "active" : ""}">${esc(l)}</a>`).join("") + `</nav>`;
+  html += `<div class="sfsc-yard-filter"><input type="search" name="search" placeholder="Search upgrades" value="${esc(app.search)}"><label><input type="checkbox" name="showAll" ${app.showAll ? "checked" : ""}> Show higher levels</label></div>`;
+  html += `<div class="sfsc-list sfsc-shop">`;
+  const rows = UPGRADES.filter((u) => (app.category === "all" || u.category === app.category) && (u.requires !== "concierge" || s.concierge))
+    .filter((u) => app.showAll || u.level <= maxLv)
+    .sort((x, y) => x.level - y.level || x.name.localeCompare(y.name));
+  if (!rows.length) html += `<p class="sfsc-mini">Nothing here at this level. Tick Show higher levels to browse.</p>`;
+  for (const u of rows) {
+    const owned = byGroup[u.group];
+    const ownedU = owned ? upgradeByKey(owned.key) : null;
+    const price = upgradePrice(u);
+    const tradeIn = owned && ownedU && ownedU.key !== u.key && ownedU.tier < u.tier ? Math.floor(num(owned.paid) / 2) : 0;
+    const cost = Math.max(0, price - tradeIn);
+    let block = null;
+    if (ownedU?.key === u.key) block = "Installed";
+    else if (ownedU && ownedU.tier > u.tier) block = `Has ${ownedU.name}`;
+    else if (u.level > maxLv && !isGM) block = "Level too high";
+    else if (!payer || funds < cost) block = "Can't afford";
+    const tooHigh = u.level > maxLv;
+    html += `<div class="sfsc-shop-row ${block ? "blocked" : ""}" data-name="${esc(`${u.name} ${effectText(u)} ${u.text}`.toLowerCase())}"><i class="${esc(u.icon)}"></i><div><div class="sfsc-item-name">${esc(u.name)} <span class="sfsc-chip ${tooHigh ? "bad" : ""}">level ${u.level}</span></div><div class="sfsc-mini">${esc(u.text)}</div></div>`;
+    html += `<div class="sfsc-price">${price.toLocaleString()} cr${tradeIn ? `<br><span class="sfsc-mini">${cost.toLocaleString()} with trade-in</span>` : ""}</div>`;
+    html += `<button type="button" data-action="buy" data-key="${esc(u.key)}" ${block && !(isGM && block === "Level too high") ? `disabled title="${esc(block)}"` : ""}><i class="fa-solid fa-cart-shopping"></i> ${block === "Installed" ? "Installed" : ownedU && ownedU.tier > u.tier ? "Has better" : ownedU ? "Upgrade" : "Buy"}</button></div>`;
+  }
+  html += `</div><p class="sfsc-mini">Homebrew catalog. One upgrade per line: a better one trades in the old for half its price. Selling pays back half. Prices follow the item price for each level.</p>`;
+  return html;
+}
+
+function makeShipyardClass() {
+  const Base = ApplicationV2();
+  return class Shipyard extends Base {
+    static DEFAULT_OPTIONS = {
+      id: "sfsc-shipyard",
+      classes: ["sfsc", "sfsc-shipyard"],
+      tag: "div",
+      window: { title: "Shipyard", icon: "fa-solid fa-store", resizable: true },
+      position: { width: 640, height: 720 },
+      actions: {
+        category: function (e, t) {
+          this.category = t.dataset.cat;
+          this.render();
+        },
+        buy: Shipyard.#buy,
+        sell: Shipyard.#sell,
+        repair: function () {
+          repairDialog(game.actors.get(this.actorId));
+        }
+      }
+    };
+
+    constructor(options = {}) {
+      super(options);
+      this.actorId = options.actorId;
+      this.payerId = null;
+      this.category = "all";
+      this.search = "";
+      this.showAll = false;
+    }
+
+    get title() {
+      return `Shipyard: ${game.actors.get(this.actorId)?.name ?? ""}`;
+    }
+
+    async _renderHTML() {
+      return shipyardHTML(this);
+    }
+
+    _replaceHTML(result, content) {
+      content.innerHTML = result;
+      content.querySelector('[data-change="payer"]')?.addEventListener("change", (ev) => {
+        this.payerId = ev.currentTarget.value;
+        this.render();
+      });
+      const filter = () => {
+        const q = this.search.trim().toLowerCase();
+        for (const row of content.querySelectorAll(".sfsc-shop [data-name]")) row.style.display = !q || row.dataset.name.includes(q) ? "" : "none";
+      };
+      content.querySelector('input[name="search"]')?.addEventListener("input", (ev) => {
+        this.search = ev.currentTarget.value;
+        filter();
+      });
+      content.querySelector('input[name="showAll"]')?.addEventListener("change", (ev) => {
+        this.showAll = ev.currentTarget.checked;
+        this.render();
+      });
+      filter();
+    }
+
+    static async #buy(event, target) {
+      const a = game.actors.get(this.actorId);
+      const u = upgradeByKey(target.dataset.key);
+      if (!a || !u) return;
+      const owned = installedUpgrades(rawShipOf(a)).find((x) => upgradeByKey(x.key)?.group === u.group);
+      const tradeIn = owned ? Math.floor(num(owned.paid) / 2) : 0;
+      const cost = Math.max(0, upgradePrice(u) - tradeIn);
+      const payer = game.actors.get(this.payerId);
+      const ok = await foundry.applications.api.DialogV2.confirm({
+        window: { title: `Buy ${u.name}` },
+        content: `<p>Install <strong>${esc(u.name)}</strong> on ${esc(a.name)} for <strong>${cost.toLocaleString()} credits</strong>${payer ? ` from ${esc(payer.name)}` : ""}?</p><p class="sfsc-mini">${esc(effectText(u))}${owned ? `. Trades in ${esc(upgradeByKey(owned.key)?.name)}.` : ""}</p>`
+      });
+      if (ok) await gm("buyUpgrade", { actorId: a.id, key: u.key, payerId: this.payerId });
+    }
+
+    static async #sell(event, target) {
+      const a = game.actors.get(this.actorId);
+      const u = upgradeByKey(target.dataset.key);
+      if (!a || !u) return;
+      const payer = game.actors.get(this.payerId);
+      const ok = await foundry.applications.api.DialogV2.confirm({
+        window: { title: `Sell ${u.name}` },
+        content: `<p>Remove ${esc(u.name)} from ${esc(a.name)}${payer ? ` and pay half its price to ${esc(payer.name)}` : ""}?</p>`
+      });
+      if (ok) await gm("sellUpgrade", { actorId: a.id, key: u.key, payerId: this.payerId });
+    }
+
+    async close(options) {
+      if (shipyard === this) shipyard = null;
+      return super.close(options);
+    }
+  };
 }
 
 function makePanelClass() {
@@ -1501,7 +1957,13 @@ function makePanelClass() {
         newShip: StarshipPanel.#newShip,
         newFromTemplate: () => newFromTemplateDialog().then(() => panel?.render()),
         linkActor: () => linkActorDialog().then(() => panel?.render()),
-        deleteTemplate: StarshipPanel.#deleteTemplate
+        deleteTemplate: StarshipPanel.#deleteTemplate,
+        openShipyard: (e, t) => openShipyard(game.actors.get(t.dataset.actor)),
+        repairShip: (e, t) => repairDialog(game.actors.get(t.dataset.actor)),
+        toggleDock: (e, t) => {
+          const a = game.actors.get(t.dataset.actor);
+          if (a) gm("setDocked", { actorId: a.id, docked: !isDocked(a) });
+        }
       }
     };
 
@@ -1514,18 +1976,21 @@ function makePanelClass() {
     async _renderHTML(context) {
       const state = context.state;
       const isGM = game.user.isGM;
-      if (!isGM) this.tabName = "scene";
+      if (!isGM && !["scene", "hangar"].includes(this.tabName)) this.tabName = "scene";
       let html = "";
       if (isGM) {
         html += `<nav class="sfsc-tabs">` +
-          [["scene", "Scene"], ["scenes", "Scenes"], ["ships", "Starships"]].map(([k, l]) => `<a data-action="sfscTab" data-tab="${k}" class="${this.tabName === k ? "active" : ""}">${l}</a>`).join("") +
+          [["scene", "Scene"], ["scenes", "Scenes"], ["ships", "Starships"], ["hangar", "Hangar"]].map(([k, l]) => `<a data-action="sfscTab" data-tab="${k}" class="${this.tabName === k ? "active" : ""}">${l}</a>`).join("") +
           `<a class="sfsc-rules" data-action="rules"><i class="fa-solid fa-book"></i> Rules</a></nav>`;
       } else {
-        html += `<nav class="sfsc-tabs"><a class="active">Scene</a><a class="sfsc-rules" data-action="rules"><i class="fa-solid fa-book"></i> Rules</a></nav>`;
+        html += `<nav class="sfsc-tabs">` +
+          [["scene", "Scene"], ["hangar", "Hangar"]].map(([k, l]) => `<a data-action="sfscTab" data-tab="${k}" class="${this.tabName === k ? "active" : ""}">${l}</a>`).join("") +
+          `<a class="sfsc-rules" data-action="rules"><i class="fa-solid fa-book"></i> Rules</a></nav>`;
       }
       html += `<div class="sfsc-body">`;
       if (this.tabName === "scenes") html += scenesView();
       else if (this.tabName === "ships") html += shipsView();
+      else if (this.tabName === "hangar") html += hangarView();
       else if (state) html += sceneView(state);
       else {
         const ready = getScenes().length > 0;
@@ -1696,7 +2161,7 @@ function makePanelClass() {
         key: `custom-${fu().randomID(6).toLowerCase()}`,
         name: kind === "player" ? "New Starship" : kind === "threat" ? "New Threat" : "New Ship",
         kind,
-        img: `modules/${MOD}/assets/ships/${kind === "player" ? "explorer" : kind === "threat" ? "fighter" : "capital"}.svg`,
+        img: `modules/${MOD}/assets/ships/${kind === "player" ? "explorer" : kind === "threat" ? "fighter" : "transport"}.webp`,
         size: "grg",
         level: 1,
         description: "",
@@ -1858,8 +2323,13 @@ function openPanel() {
   panel.render(true);
   return panel;
 }
+let refreshTimer = null;
 function refreshPanels() {
-  if (panel?.rendered) panel.render();
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    if (panel?.rendered) panel.render();
+    if (shipyard?.rendered) shipyard.render();
+  }, 50);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1929,7 +2399,7 @@ function makeShipEditorClass() {
     async _prepareContext() {
       if (!this.draft) {
         const a = this.actor;
-        const s = clone(shipOf(a)) ?? {};
+        const s = clone(rawShipOf(a)) ?? {};
         s.name = a.name;
         s.img = a.img;
         s.hp = num(s.hp ?? hpOf(a).max);
@@ -2132,19 +2602,20 @@ function makeShipEditorClass() {
       delete s.name;
       delete s.img;
       const hp = hpOf(a);
-      const update = { name, img, "prototypeToken.name": name, [`flags.${MOD}.ship`]: s, "system.attributes.hp.max": num(s.hp) };
+      const eff = applyUpgrades(s);
+      const update = { name, img, "prototypeToken.name": name, [`flags.${MOD}.ship`]: s, "system.attributes.hp.max": num(eff.hp) };
       if (img !== a.img) update["prototypeToken.texture.src"] = img;
       if (!s.linked) {
         // Only our own stand-in vehicles mirror the stat block onto the sheet.
         Object.assign(update, {
-          "system.attributes.ac.value": num(s.ac),
-          "system.saves.fortitude.value": num(s.saves?.fortitude),
+          "system.attributes.ac.value": num(eff.ac),
+          "system.saves.fortitude.value": num(eff.saves?.fortitude),
           "system.details.level.value": Math.max(-1, num(s.level)),
           "system.details.description": s.description ?? ""
         });
       }
-      if (hp.value > num(s.hp) || hp.max === 0 || hp.value === hp.max) update["system.attributes.hp.value"] = num(s.hp);
-      if (hp.temp > num(s.shields?.max)) update["system.attributes.hp.temp"] = num(s.shields?.max);
+      if (hp.value > num(eff.hp) || hp.max === 0 || hp.value === hp.max) update["system.attributes.hp.value"] = num(eff.hp);
+      if (hp.temp > num(eff.shields?.max)) update["system.attributes.hp.temp"] = num(eff.shields?.max);
       // Replace the flag object instead of merging so removed weapons stay removed.
       await a.update({ [`flags.${MOD}.-=ship`]: null });
       await a.update(update);
@@ -2420,6 +2891,7 @@ Hooks.once("init", () => {
   game.settings.register(MOD, "scenes", { scope: "world", config: false, type: Object, default: { list: [] }, onChange: () => refreshPanels() });
   game.settings.register(MOD, "templates", { scope: "world", config: false, type: Object, default: { list: [] }, onChange: () => refreshPanels() });
   game.settings.register(MOD, "dataVersion", { scope: "world", config: false, type: Number, default: 0 });
+  game.settings.register(MOD, "artVersion", { scope: "world", config: false, type: Number, default: 0 });
   game.settings.register(MOD, "scaleDefault", {
     name: "Scale scenes for party size by default",
     hint: "The adventure's starship scenes assume 4 PCs. When on, starting a scene scales threat HP and point goals to the party size.",
@@ -2435,6 +2907,30 @@ Hooks.once("init", () => {
     config: true,
     type: Number,
     default: 5
+  });
+  game.settings.register(MOD, "playerShop", {
+    name: "Players can buy upgrades and repairs",
+    hint: "When on, players can open the shipyard for the crew's starship while it is docked at a port and pay with their own or the party's credits.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+  game.settings.register(MOD, "upgradePriceMult", {
+    name: "Upgrade price multiplier",
+    hint: "1 uses the item price for the upgrade's level. 0.5 halves every price.",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: 1
+  });
+  game.settings.register(MOD, "repairPriceMult", {
+    name: "Repair price multiplier",
+    hint: "Port repairs cost (2 x ship level + 2) credits per hull point, times this.",
+    scope: "world",
+    config: true,
+    type: Number,
+    default: 1
   });
   game.settings.register(MOD, "autoOpen", {
     name: "Open the panel when a scene starts",
@@ -2455,10 +2951,14 @@ Hooks.once("ready", async () => {
       if (game.settings.get(MOD, "autoOpen")) openPanel();
       return;
     }
+    if (msg?.op === "notify") {
+      if (msg.userId === game.user.id) ui.notifications.warn(msg.message);
+      return;
+    }
     if (!game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
     if (!OPS[msg?.op] || msg.op === "startScene" || msg.op === "endScene") return;
     const sender = game.users.get(msg.userId);
-    const playerOps = ["setCrew", "resolveAction", "resolveStrike"];
+    const playerOps = ["setCrew", "resolveAction", "resolveStrike", "buyUpgrade", "sellUpgrade", "repairShip"];
     if (!sender?.isGM && !playerOps.includes(msg.op)) return;
     queue(() => OPS[msg.op](msg.payload ?? {}, msg.userId));
   });
@@ -2478,14 +2978,22 @@ Hooks.once("ready", async () => {
       else await game.settings.set(MOD, "dataVersion", DATA_VERSION);
     }
   }
+  if (game.user.isGM && game.users.activeGM?.id === game.user.id && num(game.settings.get(MOD, "artVersion")) < ART_VERSION) {
+    await refreshShipArt().catch((err) => console.warn(`${MOD} | art refresh failed`, err));
+  }
   if (getState() && game.settings.get(MOD, "autoOpen")) openPanel();
 });
 
 Hooks.on("updateActor", (actor) => {
   const state = getState();
-  if (!state || !panel?.rendered) return;
-  if (isShip(actor) || state.roles?.some((r) => r.actorId === actor.id)) refreshPanels();
+  if (isShip(actor) || state?.roles?.some((r) => r.actorId === actor.id) || ["party", "character"].includes(actor?.type)) refreshPanels();
 });
+// Credits live on credstick items, so buying changes items, not the actor.
+for (const hook of ["createItem", "updateItem", "deleteItem"]) {
+  Hooks.on(hook, (item) => {
+    if (item?.parent && ["party", "character"].includes(item.parent.type) && shipyard?.rendered) shipyard.render();
+  });
+}
 
 // A button in the Actors and Scenes sidebars.
 function addSidebarButton(app, html) {
@@ -2552,4 +3060,4 @@ Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
 });
 
 const flush = () => opChain;
-export { actionLibrary, openRules, showStationCard, linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };
+export { refreshShipArt, hangarView, shipyardHTML, openShipyard, makeShipyardClass, walletsFor, creditsOf, applyUpgrades, rawShipOf, shipOf, actionLibrary, openRules, showStationCard, linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };

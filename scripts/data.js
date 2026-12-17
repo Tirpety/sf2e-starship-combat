@@ -41,7 +41,7 @@ export const SHIPS = [
     key: "nova-rush",
     name: "Nova Rush",
     kind: "player",
-    img: `${ART}/explorer.svg`,
+    img: `${ART}/explorer.webp`,
     size: "grg",
     description:
       "<p>An explorer on loan from Ulrikka Clanholdings. It is small and nimble and smells faintly of new upholstery. The ship's virtual intelligence Captain Concierge runs the bridge with relentless good cheer.</p>" +
@@ -66,7 +66,7 @@ export const SHIPS = [
     key: "amaranth-slayn",
     name: "Amaranth (Captain Slayn)",
     kind: "threat",
-    img: `${ART}/cruiser.svg`,
+    img: `${ART}/amaranth.webp`,
     size: "grg",
     level: 4,
     description:
@@ -94,7 +94,7 @@ export const SHIPS = [
     key: "amaranth-voshin",
     name: "Amaranth (Deputy Captain Voshin)",
     kind: "threat",
-    img: `${ART}/cruiser.svg`,
+    img: `${ART}/amaranth.webp`,
     size: "grg",
     level: 4,
     description:
@@ -123,7 +123,7 @@ export const SHIPS = [
     name: "Diaspora Asteroid Field",
     kind: "threat",
     hazard: true,
-    img: `${ART}/asteroids.svg`,
+    img: `${ART}/asteroids.webp`,
     size: "grg",
     level: 1,
     description: "<p>Floating rocks and debris fill the scene. Ignore them and they batter every ship in the area.</p>",
@@ -147,7 +147,7 @@ export const SHIPS = [
     key: `cosmic-corsair-${n}`,
     name: `Cosmic Corsair ${n}`,
     kind: "threat",
-    img: `${ART}/fighter.svg`,
+    img: `${ART}/corsair.webp`,
     size: "huge",
     level: 1,
     description:
@@ -175,7 +175,7 @@ export const SHIPS = [
     key: "necrodrone-swarm",
     name: "Necrodrone Swarm",
     kind: "threat",
-    img: `${ART}/drones.svg`,
+    img: `${ART}/necrodrones.webp`,
     size: "grg",
     level: 4,
     description:
@@ -207,7 +207,7 @@ export const SHIPS = [
     key: `corpse-fleet-patrol-${n}`,
     name: `Corpse Fleet Patrol ${n}`,
     kind: "threat",
-    img: `${ART}/fighter-bone.svg`,
+    img: `${ART}/bone-fighter.webp`,
     size: "huge",
     level: 1,
     description:
@@ -235,7 +235,7 @@ export const SHIPS = [
     key: "holo-target",
     name: "Holo Target Drone",
     kind: "threat",
-    img: `${ART}/target.svg`,
+    img: `${ART}/holo-target.webp`,
     size: "med",
     level: 1,
     description: "<p>A training hologram from Captain Concierge's orientation program. It flashes encouraging emojis when hit.</p>",
@@ -251,14 +251,14 @@ export const SHIPS = [
 
   // Ships the adventure names but gives no statistics. Description only.
   ...[
-    ["cinnabar-crusher", "Cinnabar Crusher", "capital.svg", "<p>Ulrikka Clanholdings heavy cruiser. A blocky red brick with no grace at all. It has huge thrusters and bristles with guns. It escorts the crew out of the Diaspora toward Eox. The crew would rather be mining and only open comms in an emergency.</p>"],
-    ["ulrikka-outriders", "Ulrikka Outriders", "fighter.svg", "<p>Ulrikka escort fighters. They arrive in Chapter 1 moments before the Amaranth can finish off a disabled crew. Captain Slayn does not like the odds and leaves for the Drift.</p>"],
-    ["pact-port-shuttle", "Pact Port Luxury Shuttle", "shuttle.svg", "<p>The first-class shuttle out of Pact Port in Chapter 2. It has a skeleton pilot and a sassy ghoul flight attendant. The Amaranth shoots it down and fires rigor mortics into the cabin. The crash itself runs as the Doomed Shuttle hazard.</p>"],
-    ["zo-media-shuttle", "Zo! Media Shuttle", "shuttle.svg", "<p>A sleek black remote-piloted shuttle with a golden star and laughing skull. It seats six and hides pop-out compartments of chocolates and pickled grubs. It collects the crew from the Taliac manor.</p>"],
-    ["azlanti-flyby-fighter", "Obsidian Fighter", "fighter-bone.svg", "<p>A graceful fighter of obsidian gold and bone. It screams over the Front Lines Frayed set in Chapter 3 and strafes the trenches. Three drones chase it off. Pure set dressing.</p>"],
-    ["defiance", "The Defiance", "capital.svg", "<p>An ancient Veskarium wreck reclaimed by the Cosmic Corsairs. It has a flat landing deck and iridescent letters that spell Defiance in many languages. Home to a swap meet and a grimy hospital.</p>"],
-    ["golden-grail", "Golden Grail", "capital.svg", "<p>A gold and chrome Blackwind Sepulcher dreadnought under Captain Fantaray. It leads three dreadnoughts that meet the crew near Eox at the end of the adventure. The Corpse Fleet turns tail. Courtesy of Zo! Media.</p>"],
-    ["corpse-fleet-pursuers", "Corpse Fleet Pursuit Wing", "cruiser.svg", "<p>The ships that chase the crew out of Barrow in Chapter 5. The adventure runs this as a cinematic chase. Narrate the gunners' shots but make it clear the crew cannot win this alone.</p>"]
+    ["cinnabar-crusher", "Cinnabar Crusher", "cinnabar-crusher.webp", "<p>Ulrikka Clanholdings heavy cruiser. A blocky red brick with no grace at all. It has huge thrusters and bristles with guns. It escorts the crew out of the Diaspora toward Eox. The crew would rather be mining and only open comms in an emergency.</p>"],
+    ["ulrikka-outriders", "Ulrikka Outriders", "outrider.webp", "<p>Ulrikka escort fighters. They arrive in Chapter 1 moments before the Amaranth can finish off a disabled crew. Captain Slayn does not like the odds and leaves for the Drift.</p>"],
+    ["pact-port-shuttle", "Pact Port Luxury Shuttle", "luxury-shuttle.webp", "<p>The first-class shuttle out of Pact Port in Chapter 2. It has a skeleton pilot and a sassy ghoul flight attendant. The Amaranth shoots it down and fires rigor mortics into the cabin. The crash itself runs as the Doomed Shuttle hazard.</p>"],
+    ["zo-media-shuttle", "Zo! Media Shuttle", "zo-shuttle.webp", "<p>A sleek black remote-piloted shuttle with a golden star and laughing skull. It seats six and hides pop-out compartments of chocolates and pickled grubs. It collects the crew from the Taliac manor.</p>"],
+    ["azlanti-flyby-fighter", "Obsidian Fighter", "obsidian-fighter.webp", "<p>A graceful fighter of obsidian gold and bone. It screams over the Front Lines Frayed set in Chapter 3 and strafes the trenches. Three drones chase it off. Pure set dressing.</p>"],
+    ["defiance", "The Defiance", "defiance.webp", "<p>An ancient Veskarium wreck reclaimed by the Cosmic Corsairs. It has a flat landing deck and iridescent letters that spell Defiance in many languages. Home to a swap meet and a grimy hospital.</p>"],
+    ["golden-grail", "Golden Grail", "golden-grail.webp", "<p>A gold and chrome Blackwind Sepulcher dreadnought under Captain Fantaray. It leads three dreadnoughts that meet the crew near Eox at the end of the adventure. The Corpse Fleet turns tail. Courtesy of Zo! Media.</p>"],
+    ["corpse-fleet-pursuers", "Corpse Fleet Pursuit Wing", "bone-wing.webp", "<p>The ships that chase the crew out of Barrow in Chapter 5. The adventure runs this as a cinematic chase. Narrate the gunners' shots but make it clear the crew cannot win this alone.</p>"]
   ].map(([key, name, img, description]) => ({
     key,
     name,
