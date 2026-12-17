@@ -1,0 +1,109 @@
+# SF2e Starship Scenes
+
+Cinematic starship scenes for Starfinder 2e on Foundry VTT v14 (SF2e 1.7+). Built for Guilt of the Grave World and usable for any scene in the same format.
+
+## Install
+
+In Foundry go to **Add-on Modules**, **Install Module**, and paste this manifest URL:
+
+`https://github.com/Tirpety/sf2e-starship-combat/releases/latest/download/module.json`
+
+Or unzip the release zip so the folder is `Data/modules/sf2e-starship-combat/` with `module.json` inside it. Restart Foundry. Enable **SF2e Starship Scenes** in your world.
+
+On first load the GM is asked to create the adventure's starships and scenes. Ships go in the actor folder **Guilt of the Grave World: Starships**. Running it again skips ships that already exist.
+
+## Open the panel
+
+- Click **Starship Scene** at the top of the Actors sidebar.
+- Or run `game.modules.get("sf2e-starship-combat").api.open()` from a macro.
+
+Players get the panel automatically when the GM starts a scene.
+
+## What it ships with
+
+| Scene | Chapter | Crew ship stats | Threats |
+| --- | --- | --- | --- |
+| Crew Orientation | 1 | Nova Rush, level 1 | Holo Target Drone (training) |
+| Asteroid Field | 1 | Nova Rush, level 1 | Amaranth (Captain Slayn), Diaspora Asteroid Field |
+| Fateful Reunion | 4 | Nova Rush, level 4 | Amaranth (Deputy Captain Voshin) |
+| Cosmic Sortie | 4 | Nova Rush, level 4 | Cosmic Corsair 1 to 4 |
+| Approaching Barrow | 5 | Nova Rush, level 4 | Necrodrone Swarm |
+| Barrow Patrol | 5 (optional) | Nova Rush, level 4 | Corpse Fleet Patrol 1 to 4 (Cosmic Corsair stats as the adventure says) |
+
+Ships with no statistics in the adventure are there as description-only actors: Cinnabar Crusher, Ulrikka Outriders, Pact Port Luxury Shuttle, Zo! Media Shuttle, Obsidian Fighter, The Defiance, Golden Grail and the Corpse Fleet Pursuit Wing.
+
+## Running a scene
+
+1. **Scenes** tab, **Start**. Pick the party size. By default threat HP and point goals scale from the adventure's 4 PCs (5 PCs: x1.25). Tick or untick loading the right Nova Rush stat block and repairing the ship. Asteroid Field asks for the Diaspora Drifting result.
+2. Seat the crew. The GM picks a PC or Captain Concierge for each station. Players can take an empty station for their own character.
+3. Pick the **Allsix** station each round (+1 from Captain Concierge).
+4. Players click their station's actions. The check rolls with that PC's own skill (or Perception or Lore) through the system roll dialog. Gunners click a weapon and pick targets. Their attack is martial proficiency plus Dexterity.
+5. The GM clicks **Run routine** on each threat (or **All routines**).
+6. **Next round** regenerates shields and clears short effects.
+
+## Rules as built
+
+- Hull is the actor's HP. Shields are its temporary HP. Damage hits shields first. Shields regain their listed amount at the start of each round.
+- A ship at 0 HP is disabled (crew ship) or knocked out (threat).
+- Off-guard is -2 AC. Evasive Maneuvers adds a circumstance bonus to AC. Frightened lowers a threat's checks and AC.
+- Glitching 1 on a station gives -1 status to that station's checks until the round ends.
+- Area weapons make one attack roll and compare it with each chosen target's AC. Damage is rolled once and doubled on a critical hit.
+- Inspire Crew bonuses go to the next crew checks in order, whoever rolls them.
+
+## Automated vs by hand
+
+Automated: crew checks and outcomes, points, healing from Patch Job, AC bonuses, off-guard, frightened on threats, glitching, gunner attacks and damage, threat routines, hazard saves, shield regeneration, the Diaspora modifier, Prepare for Landing lock, the alert threshold message and Frightened 2 from Necromantic Interference (falls back to a note).
+
+By hand: persistent damage on ships, initiative order for PCs, Final Onslaught and Face Off events, Opa Zari's surrender count, Call Reinforcements (use **+** to add the Amaranth when it arrives).
+
+## Editing
+
+- **Starships** tab: create crew ships, threats and other ships. Edit stats, weapons, abilities and threat routines. Removing a weapon really removes it.
+- **Scenes** tab: edit, duplicate or create scenes. Pick ships, roles, counters and role actions.
+
+### Templates
+
+**Starships** tab, **New from template**. Pick a frame, a level from -1 to 20 and whether it is a crew ship or a threat. Stats come from the GM Core creature tables, as GM Core's starship design advice says.
+
+| Frame | AC | Fort / Ref / Will | HP | Shields | Weapons |
+| --- | --- | --- | --- | --- | --- |
+| Fighter | extreme | low / high / none | low | min | 1 moderate |
+| Shuttle | moderate | moderate / moderate / none | low | min | 1 low |
+| Explorer | moderate | high / moderate / low | high | max | 2 high (one area) |
+| Transport | low | extreme / low / none | high | max | 1 low area |
+| Cruiser | high | high / low / none | moderate | min | 1 high |
+| Battleship | high | extreme / terrible / none | high | max | high + low area, 3-action routine |
+| Drone Swarm (threat) | high | low / moderate / none | low | none | raises Alert Points then fires |
+| Debris Field (hazard) | none | none | none | none | basic Reflex save each round |
+
+Crew ships get every role their frame fits and gunner-based weapons. Threats get a skill, an initiative and a ready routine. An Explorer at level 4 comes out at AC 20, Fort +14, Ref +11, Will +8, the same as the Nova Rush.
+
+In the ship editor **Rebuild at level** recalculates a frame-built ship for a new level and keeps its name, art, roles and abilities. **Save as template** stores any ship (fixed stats) under **Your templates** for reuse.
+
+### Effect codes
+
+Used in role action outcomes and threat routine steps. Separate with `;`.
+
+| Code | Does |
+| --- | --- |
+| `points:escape+1` | Change a scene counter (use its key) |
+| `heal:2d8` | Crew ship regains HP |
+| `ship:offGuard` / `ship:ac+2` | Crew ship off-guard or AC bonus until next round |
+| `target:offGuard` / `target:frightened1` | Picked enemy (tick "Pick target" on the action) |
+| `enemies:offGuard` / `enemies:frightened2` | Every enemy ship |
+| `gunner+1` | Next gunner attack +1 circumstance |
+| `inspire:2` / `penalty:1` | Next crew checks get +2 status / -1 status |
+| `avoid` | Crew ship ignores the next avoidable hazard routine |
+| `hazard:asteroid-field` | Hit the crew ship with that hazard's save routine |
+| `objective` / `land` | Mark the optional objective or the landing |
+| `glitch` | (routine) Glitch the station picked by "Will DC of a random role" |
+| `fire:beam` | (routine) Fire the threat's weapon with that id |
+| `persistent:clear` | Note that persistent damage ends |
+
+Check lists in the scene editor look like `piloting 15, perception 18, lore:Diaspora Lore 13`.
+
+## Notes
+
+- The printed Fateful Reunion Scan grants Escape Points though that scene has none. This module uses the Cosmic Sortie version (enemy off-guard).
+- Avoid Asteroids has no printed DC. It uses the scene's DC 15.
+- Not affiliated with Paizo. Statistics are from Guilt of the Grave World for personal table use.
