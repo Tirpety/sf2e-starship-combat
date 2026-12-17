@@ -2,7 +2,7 @@
 // Numbers come straight from the adventure's starship scene stat blocks.
 // Ships the adventure gives no statistics for are "ally" ships with a description only.
 
-export const DATA_VERSION = 1;
+export const DATA_VERSION = 2;
 
 const ART = "modules/sf2e-starship-combat/assets/ships";
 

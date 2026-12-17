@@ -121,7 +121,20 @@ const getState = () => {
   const s = game.settings.get(MOD, "state");
   return s && s.sceneKey ? clone(s) : null;
 };
-const getScenes = () => clone(game.settings.get(MOD, "scenes") ?? []) ?? [];
+// Lists are stored as { list: [...] } in Object settings. Array settings are not reliable across Foundry versions.
+function getList(key) {
+  let v;
+  try {
+    v = game.settings.get(MOD, key);
+  } catch (err) {
+    console.warn(`${MOD} | could not read ${key}`, err);
+    return [];
+  }
+  const list = Array.isArray(v) ? v : Array.isArray(v?.list) ? v.list : [];
+  return clone(list) ?? [];
+}
+const setList = (key, list) => game.settings.set(MOD, key, { list: clone(list) ?? [] });
+const getScenes = () => getList("scenes");
 
 function hpOf(actor) {
   const hp = actor?.system?.attributes?.hp ?? {};
@@ -367,7 +380,7 @@ async function importAdventureData({ quiet = false, overwriteScenes = false, use
       replaced++;
     }
   }
-  await game.settings.set(MOD, "scenes", scenes);
+  await setList("scenes", scenes);
   await game.settings.set(MOD, "dataVersion", DATA_VERSION);
 
   if (!quiet) {
@@ -1395,7 +1408,7 @@ function sceneView(state) {
 function scenesView() {
   const scenes = getScenes();
   let html = `<div class="sfsc-list">`;
-  if (!scenes.length) html += `<p>No scenes yet. Import the adventure's ships and scenes to begin.</p>`;
+  if (!scenes.length) html += `<p>No scenes yet. Click <strong>Set up adventure ships and scenes</strong> below.</p>`;
   for (const s of scenes) {
     const ship = shipByKey(s.playerShip);
     const threats = (s.threats ?? []).map((k) => shipByKey(k)?.name ?? `<span class="sfsc-bad">${esc(k)}?</span>`);
@@ -1427,7 +1440,7 @@ function shipsView() {
     }
     html += `</div>`;
   }
-  const custom = game.settings.get(MOD, "templates") ?? [];
+  const custom = getList("templates");
   html += `<h3 class="sfsc-h">Your templates</h3><div class="sfsc-list">`;
   if (!custom.length) html += `<p class="sfsc-mini">None yet. Open a ship and click Save as template.</p>`;
   custom.forEach((t, i) => {
@@ -1472,9 +1485,10 @@ function makePanelClass() {
         newScene: () => new (sceneEditorClass())({ sceneKey: null }).render(true),
         copyScene: StarshipPanel.#copyScene,
         deleteScene: StarshipPanel.#deleteScene,
-        importData: async () => {
+        importData: async function () {
           await importAdventureData();
-          panel?.render();
+          this.tabName = "scenes";
+          this.render();
         },
         restoreScenes: StarshipPanel.#restoreScenes,
         editShip: (e, t) => openShipEditor(game.actors.get(t.dataset.actor)),
@@ -1506,7 +1520,13 @@ function makePanelClass() {
       if (this.tabName === "scenes") html += scenesView();
       else if (this.tabName === "ships") html += shipsView();
       else if (state) html += sceneView(state);
-      else html += `<div class="sfsc-empty"><i class="fa-solid fa-rocket"></i><p>No starship scene is running.</p>${isGM ? `<button type="button" data-action="tab" data-tab="scenes">Pick a scene</button>` : ""}</div>`;
+      else {
+        const ready = getScenes().length > 0;
+        html += `<div class="sfsc-empty"><i class="fa-solid fa-rocket"></i><p>No starship scene is running.</p>`;
+        if (isGM && !ready) html += `<p>Start by setting up the Guilt of the Grave World ships and scenes.</p><button type="button" class="sfsc-big" data-action="importData"><i class="fa-solid fa-download"></i> Set up ships and scenes</button>`;
+        else if (isGM) html += `<button type="button" class="sfsc-big" data-action="tab" data-tab="scenes"><i class="fa-solid fa-play"></i> Pick a scene to start</button>`;
+        html += `</div>`;
+      }
       html += `</div>`;
       return html;
     }
@@ -1630,7 +1650,7 @@ function makePanelClass() {
       copy.key = `${s.key}-copy-${fu().randomID(4).toLowerCase()}`;
       copy.name = `${s.name} (copy)`;
       scenes.push(copy);
-      await game.settings.set(MOD, "scenes", scenes);
+      await setList("scenes", scenes);
       this.render();
     }
 
@@ -1640,7 +1660,7 @@ function makePanelClass() {
       if (!s) return;
       const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Delete scene" }, content: `<p>Delete the scene <strong>${esc(s.name)}</strong>? Ships are not touched.</p>` });
       if (!ok) return;
-      await game.settings.set(MOD, "scenes", scenes.filter((x) => x.key !== s.key));
+      await setList("scenes", scenes.filter((x) => x.key !== s.key));
       this.render();
     }
 
@@ -1652,13 +1672,13 @@ function makePanelClass() {
     }
 
     static async #deleteTemplate(event, target) {
-      const list = game.settings.get(MOD, "templates") ?? [];
+      const list = getList("templates");
       const t = list[num(target.dataset.index)];
       if (!t) return;
       const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Delete template" }, content: `<p>Delete the template <strong>${esc(t.name)}</strong>? Ships built from it stay.</p>` });
       if (!ok) return;
       list.splice(num(target.dataset.index), 1);
-      await game.settings.set(MOD, "templates", list);
+      await setList("templates", list);
       this.render();
     }
 
@@ -1697,7 +1717,7 @@ async function createFromTemplate({ source, level, kind, name }) {
   if (!game.user.isGM) return ui.notifications.warn("GM only.");
   let ship;
   if (source?.startsWith("custom:")) {
-    const t = (game.settings.get(MOD, "templates") ?? [])[num(source.slice(7))];
+    const t = getList("templates")[num(source.slice(7))];
     if (!t) return ui.notifications.warn("That template no longer exists.");
     ship = clone(t);
     ship.key = `custom-${fu().randomID(6).toLowerCase()}`;
@@ -1714,7 +1734,7 @@ async function createFromTemplate({ source, level, kind, name }) {
 }
 
 async function newFromTemplateDialog() {
-  const custom = game.settings.get(MOD, "templates") ?? [];
+  const custom = getList("templates");
   let content = `<p class="sfsc-mini">${esc(TEMPLATE_TABLE_NOTE)}</p><p class="sfsc-h">Template</p><select name="source">`;
   content += `<optgroup label="Frames (scale to any level)">` + TEMPLATES.map((t) => `<option value="${t.key}">${esc(t.label)}${t.threatOnly ? " (threat only)" : ""}</option>`).join("") + `</optgroup>`;
   if (custom.length) content += `<optgroup label="Your templates (fixed stats)">` + custom.map((t, i) => `<option value="custom:${i}">${esc(t.name)}</option>`).join("") + `</optgroup>`;
@@ -1975,14 +1995,14 @@ function makeShipEditorClass() {
 
     static async #saveTemplate() {
       this._syncDraft();
-      const list = game.settings.get(MOD, "templates") ?? [];
+      const list = getList("templates");
       const t = clone(this.draft);
       delete t.key;
       delete t.activeProfile;
       const i = list.findIndex((x) => x.name === t.name);
       if (i === -1) list.push(t);
       else list[i] = t;
-      await game.settings.set(MOD, "templates", list);
+      await setList("templates", list);
       ui.notifications.info(`${i === -1 ? "Saved" : "Updated"} template ${t.name}.`);
     }
 
@@ -2267,7 +2287,7 @@ function makeSceneEditorClass() {
       const i = scenes.findIndex((x) => x.key === this.draft.key);
       if (i === -1) scenes.push(clone(this.draft));
       else scenes[i] = clone(this.draft);
-      await game.settings.set(MOD, "scenes", scenes);
+      await setList("scenes", scenes);
       this.sceneKey = this.draft.key;
       ui.notifications.info(`Saved scene ${this.draft.name}.`);
       refreshPanels();
@@ -2281,8 +2301,8 @@ function makeSceneEditorClass() {
 
 Hooks.once("init", () => {
   game.settings.register(MOD, "state", { scope: "world", config: false, type: Object, default: {}, onChange: () => refreshPanels() });
-  game.settings.register(MOD, "scenes", { scope: "world", config: false, type: Array, default: [], onChange: () => refreshPanels() });
-  game.settings.register(MOD, "templates", { scope: "world", config: false, type: Array, default: [], onChange: () => refreshPanels() });
+  game.settings.register(MOD, "scenes", { scope: "world", config: false, type: Object, default: { list: [] }, onChange: () => refreshPanels() });
+  game.settings.register(MOD, "templates", { scope: "world", config: false, type: Object, default: { list: [] }, onChange: () => refreshPanels() });
   game.settings.register(MOD, "dataVersion", { scope: "world", config: false, type: Number, default: 0 });
   game.settings.register(MOD, "scaleDefault", {
     name: "Scale scenes for party size by default",
@@ -2327,14 +2347,18 @@ Hooks.once("ready", async () => {
     queue(() => OPS[msg.op](msg.payload ?? {}, msg.userId));
   });
 
-  if (game.user.isGM && game.users.activeGM?.id === game.user.id) {
-    const version = game.settings.get(MOD, "dataVersion");
-    if (version < DATA_VERSION) {
+  console.log(`${MOD} | ready, version ${mod?.version ?? "?"}`);
+  const needsSetup = game.user.isGM && num(game.settings.get(MOD, "dataVersion")) < DATA_VERSION;
+  if (needsSetup && (!game.users.activeGM || game.users.activeGM.id === game.user.id)) {
+    {
       const ok = await foundry.applications.api.DialogV2.confirm({
         window: { title: "SF2e Starship Scenes" },
         content: `<p>Set up the Guilt of the Grave World starships and starship scenes now?</p><p>Actors you already have with the same names (like Nova Rush or Amaranth) are used as they are. Their sheets are not changed. Ships missing from the world are looked up in your compendiums. Only ships found nowhere get a simple stand-in actor in <strong>${esc(FOLDER_NAME)}</strong>.</p><p>You can also do this later from the panel.</p>`
       });
-      if (ok) await importAdventureData();
+      if (ok) await importAdventureData().catch((err) => {
+        console.error(`${MOD} | setup failed`, err);
+        ui.notifications.error(`Starship setup failed: ${err.message}. Open the panel and try Set up ships and scenes.`);
+      });
       else await game.settings.set(MOD, "dataVersion", DATA_VERSION);
     }
   }

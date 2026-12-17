@@ -134,3 +134,4 @@
 .sfsc-deg-criticalFailure { color: #8e0000; font-weight: 700; }
 .sfsc-open { flex: 0 0 100%; margin-top: 4px; }
 @media (max-width: 760px) { .sfsc-grid, .sfsc-crew { grid-template-columns: 1fr; } }
+.sfsc .sfsc-big { font-size: 15px; padding: 6px 18px; margin-top: 8px; border-color: var(--sfsc-accent); }
