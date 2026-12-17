@@ -1463,7 +1463,7 @@ function makePanelClass() {
       window: { title: "Starship Scene", icon: "fa-solid fa-rocket", resizable: true },
       position: { width: 860, height: 760 },
       actions: {
-        tab: StarshipPanel.#tab,
+        sfscTab: StarshipPanel.#tab,
         nextRound: () => gm("nextRound"),
         runAll: () => gm("runAllRoutines"),
         runRoutine: (e, t) => gm("runRoutine", { actorId: t.dataset.actor }),
@@ -1513,7 +1513,7 @@ function makePanelClass() {
       let html = "";
       if (isGM) {
         html += `<nav class="sfsc-tabs">` +
-          [["scene", "Scene"], ["scenes", "Scenes"], ["ships", "Starships"]].map(([k, l]) => `<a data-action="tab" data-tab="${k}" class="${this.tabName === k ? "active" : ""}">${l}</a>`).join("") +
+          [["scene", "Scene"], ["scenes", "Scenes"], ["ships", "Starships"]].map(([k, l]) => `<a data-action="sfscTab" data-tab="${k}" class="${this.tabName === k ? "active" : ""}">${l}</a>`).join("") +
           `</nav>`;
       }
       html += `<div class="sfsc-body">`;
@@ -1524,7 +1524,7 @@ function makePanelClass() {
         const ready = getScenes().length > 0;
         html += `<div class="sfsc-empty"><i class="fa-solid fa-rocket"></i><p>No starship scene is running.</p>`;
         if (isGM && !ready) html += `<p>Start by setting up the Guilt of the Grave World ships and scenes.</p><button type="button" class="sfsc-big" data-action="importData"><i class="fa-solid fa-download"></i> Set up ships and scenes</button>`;
-        else if (isGM) html += `<button type="button" class="sfsc-big" data-action="tab" data-tab="scenes"><i class="fa-solid fa-play"></i> Pick a scene to start</button>`;
+        else if (isGM) html += `<button type="button" class="sfsc-big" data-action="sfscTab" data-tab="scenes"><i class="fa-solid fa-play"></i> Pick a scene to start</button>`;
         html += `</div>`;
       }
       html += `</div>`;

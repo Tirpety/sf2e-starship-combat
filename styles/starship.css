@@ -21,7 +21,8 @@
 .sfsc-tabs a.active { color: var(--sfsc-text); border-color: var(--sfsc-line); background: var(--sfsc-panel); }
 .sfsc-body { padding: 8px; overflow-y: auto; flex: 1; }
 .sfsc-empty { text-align: center; padding: 60px 0; color: var(--sfsc-dim); }
-.sfsc-empty i { font-size: 48px; color: var(--sfsc-accent); }
+.sfsc-empty > i { font-size: 48px; color: var(--sfsc-accent); }
+.sfsc-empty button i { font-size: inherit; }
 .sfsc-top { display: flex; align-items: center; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--sfsc-line); }
 .sfsc-title { font-size: 20px; font-weight: 700; letter-spacing: .03em; color: var(--sfsc-accent); }
 .sfsc-sub { color: var(--sfsc-dim); font-size: 12px; }
