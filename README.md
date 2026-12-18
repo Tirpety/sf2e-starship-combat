@@ -73,7 +73,9 @@ The **Hangar** tab (GM and players) lists the crew's starships. The GM's Starshi
 - Players can only shop while the ship is docked. A ship leaves port when a scene starts. The GM clicks **Dock at port** when it lands. Players can't shop for another player's PC. Anyone who plays a party member can spend the party's credits.
 - Settings: players can shop (on/off), upgrade price multiplier, repair price multiplier.
 
-Upgrades come in grades like SF2e gear: Commercial (level 1), Tactical (4), Advanced (7), Superior (10), Elite (13), Ultimate (16) and Paragon (19). Not every line has every grade. A higher grade of the same upgrade replaces the lower one with a trade-in.
+Upgrades come in grades like SF2e gear: Commercial, Tactical, Advanced, Superior, Elite, Ultimate and Paragon. Like SF2e items the level of each grade varies by upgrade, and most lines have two or three steps between levels 1 and 6 so the ship keeps growing through the adventure. Not every line has every grade.
+
+Lines: Hull Plating, Shield Capacitor, Shield Recycler, Countermeasure Suite, Point-Defense Grid, Crew Shielding (item bonus to crew saves in scenes), Sealed Bulkheads, Hardened Firewall, Structural Frame, Nanite Repair Swarm (hull back each round), Damage Control Drones (better Patch Job), AI Core (a better ship VI and Allsix, or a basic VI for ships without one), Targeting Computer, Weapon Overcharger, Laser Turret, Missile Launcher, Flak Cannon, Railgun, Plasma Cannon, Void Lance, and a console for every station. A higher grade of the same upgrade replaces the lower one with a trade-in.
 
 The upgrade list is homebrew. SF2e has no price list for starship upgrades in cinematic scenes. A starship part costs 4 times a personal item of the same level (a Tactical upgrade is 4,000 credits). The price multiplier setting scales that further.
 

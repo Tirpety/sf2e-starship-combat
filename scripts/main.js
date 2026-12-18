@@ -649,10 +649,12 @@ async function applyEffects(state, effects, ctx, lines) {
     else if ((m = tok.match(/^heal:(.+)$/))) {
       if (!player) continue;
       const roll = await new Roll(m[1]).evaluate();
+      const extra = num(shipOf(player)?.upgradeBonus?.patch);
+      const amount = roll.total + extra;
       const hp = hpOf(player);
-      const value = Math.min(hp.max, hp.value + roll.total);
+      const value = Math.min(hp.max, hp.value + amount);
       await player.update({ "system.attributes.hp.value": value });
-      lines.push(`${esc(player.name)} regains ${roll.total} HP (${esc(m[1])}). Hull ${value}/${hp.max}.`);
+      lines.push(`${esc(player.name)} regains ${amount} HP (${esc(m[1])}${extra ? ` +${extra} damage control drones` : ""}). Hull ${value}/${hp.max}.`);
     } else if (tok === "persistent:clear") lines.push("Persistent damage on the starship ends.");
     else if (tok === "ship:offGuard") {
       if (player) statusOf(state, player.id).offGuard = true;
@@ -844,7 +846,9 @@ async function runRoutine(state, threat) {
       for (const r of state.roles ?? []) {
         const a = r.actorId && r.actorId !== CONCIERGE ? game.actors.get(r.actorId) : null;
         if (!a?.saves?.[step.save]) continue;
-        const roll = await a.saves[step.save].roll({ dc: { value: num(step.dc) }, label: step.name, skipDialog: true, extraRollOptions: ["starship-scene"] });
+        const shield = num(shipOf(game.actors.get(state.playerShip))?.upgradeBonus?.crewSaves);
+        const modifiers = shield ? toPF2eModifiers([{ slug: "crew-shielding", label: "Crew Shielding", modifier: shield, type: "item" }]) : [];
+        const roll = await a.saves[step.save].roll({ dc: { value: num(step.dc) }, label: step.name, skipDialog: true, modifiers, extraRollOptions: ["starship-scene"] });
         const deg = roll?.degreeOfSuccess ?? (roll ? degreeOf(roll.total, d20Of(roll), num(step.dc)) : null);
         if (deg !== null && deg < 2 && step.condition) {
           let applied = false;
@@ -1166,6 +1170,16 @@ const OPS = {
     if (!state) return;
     state.round = num(state.round, 1) + 1;
     const lines = [];
+    const crew = game.actors.get(state.playerShip);
+    const nanites = num(shipOf(crew)?.upgradeBonus?.repair);
+    if (crew && nanites) {
+      const hp = hpOf(crew);
+      if (hp.value > 0 && hp.value < hp.max) {
+        const v = Math.min(hp.max, hp.value + nanites);
+        await crew.update({ "system.attributes.hp.value": v });
+        lines.push(`Nanites patch ${esc(crew.name)}: hull ${v}/${hp.max}.`);
+      }
+    }
     for (const id of [state.playerShip, ...state.threats]) {
       const a = game.actors.get(id);
       const s = shipOf(a);
@@ -1762,7 +1776,8 @@ function hangarCard(a) {
   let html = `<div class="sfsc-hangar"><img src="${esc(a.img)}" alt=""><div class="sfsc-hangar-body">`;
   html += `<div class="sfsc-item-name">${esc(a.name)} <span class="sfsc-chip">level ${esc(s.level ?? "?")}</span> <span class="sfsc-chip ${docked ? "good" : ""}">${docked ? "Docked" : "In space"}</span></div>`;
   html += `<div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${["fortitude", "reflex", "will"].filter((k) => s.saves?.[k] !== null && s.saves?.[k] !== undefined).map((k) => `${{ fortitude: "Fort", reflex: "Ref", will: "Will" }[k]} ${signed(num(s.saves[k]))}`).join(" ")} | Shields ${num(s.shields?.max)} (regen ${num(s.shields?.regen)})</div>`;
-  html += `<div class="sfsc-row">Hull ${bar(hp.value, hp.max, "hp")}</div>`;
+  html += `<div class="sfsc-row"><label>Hull</label>${bar(hp.value, hp.max, "hp")}</div>`;
+  if (num(s.shields?.max) > 0) html += `<div class="sfsc-row"><label>Shields</label>${bar(hp.temp, num(s.shields.max), "sh")}</div>`;
   html += `<div class="sfsc-chips">${ups.length ? ups.map((u) => `<span class="sfsc-chip good" title="${esc(effectText(u))}"><i class="${esc(u.icon)}"></i> ${esc(u.name)}</span>`).join("") : `<span class="sfsc-mini">No upgrades installed.</span>`}</div>`;
   html += `<div class="sfsc-btns">`;
   html += `<button type="button" data-action="openShipyard" data-actor="${a.id}" ${blocked ? `title="${esc(blocked)}"` : ""}><i class="fa-solid fa-store"></i> Shipyard</button>`;

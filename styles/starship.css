@@ -174,3 +174,7 @@
 .sfsc-partytab .sfsc-item > i { width: 24px; text-align: center; color: var(--sfsc-accent); }
 .sfsc-cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .sfsc-log { max-height: 180px; overflow-y: auto; background: var(--sfsc-panel); border: 1px solid var(--sfsc-line); border-radius: 4px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; }
+.sfsc select option, .sfsc select optgroup, .sfsc-dialog select option { background: #0a101a; color: #dce6f2; }
+.sfsc-row > label { min-width: 52px; }
+.sfsc-partytab .sfsc-bar.sh > div, .sfsc-hangar .sfsc-bar.sh > div { background: linear-gradient(90deg, #0277bd, #4fc3f7); }
+.sfsc-partytab select[data-sfsc-change] option, .sfsc-shipyard select[data-change] option { background: #0a101a; color: #dce6f2; }
