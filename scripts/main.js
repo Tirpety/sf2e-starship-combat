@@ -537,6 +537,24 @@ function notifyUser(userId, message) {
   game.socket.emit(SOCKET, { op: "notify", userId, message });
 }
 
+/** Add a line to the ship's log (kept on the ship, newest first, last 40). */
+async function logShip(actor, text) {
+  if (!actor || !isShip(actor)) return;
+  const log = [{ t: Date.now(), text }, ...(rawShipOf(actor)?.log ?? [])].slice(0, 40);
+  await actor.update({ [`flags.${MOD}.ship.log`]: log });
+}
+
+const crewShips = () => allShips().filter((a) => shipOf(a).kind === "player");
+/** The crew starship a party flies: the one picked on the party sheet, else the only crew ship. */
+function partyShip(party) {
+  const picked = game.actors.get(party?.getFlag?.(MOD, "shipId"));
+  if (picked && shipOf(picked)?.kind === "player") return picked;
+  const ships = crewShips();
+  return ships.length ? ships.sort((a, b) => a.name.localeCompare(b.name))[0] : null;
+}
+const partyOfShip = (ship) => game.actors.find((a) => a.type === "party" && partyShip(a)?.id === ship?.id) ?? null;
+const partyMembers = (party) => (party?.members ?? []).filter(Boolean);
+
 /** Save the ship's data and move max hull and shields with any upgrade change. */
 async function writeShipKeepingHull(actor, stored, before) {
   const after = applyUpgrades(stored);
@@ -910,6 +928,17 @@ const OPS = {
       const keep = prev?.roles?.find((r) => r.slot === slotKey)?.actorId ?? null;
       return { slot: slotKey, role, actorId: keep };
     });
+    // Empty stations go to party members who usually sit there (set on the party sheet).
+    const prefs = partyOfShip(player)?.getFlag(MOD, "stations") ?? {};
+    const seated = new Set(roles.map((r) => r.actorId).filter(Boolean));
+    for (const r of roles) {
+      if (r.actorId) continue;
+      const who = Object.entries(prefs).find(([id, role]) => role === r.role && !seated.has(id) && game.actors.get(id));
+      if (who) {
+        r.actorId = who[0];
+        seated.add(who[0]);
+      }
+    }
 
     const state = {
       sceneKey: scene.key,
@@ -941,6 +970,7 @@ const OPS = {
       checkMod: cfg.checkMod && num(cfg.checkMod.value) ? cfg.checkMod : null
     };
     await saveState(state);
+    await logShip(player, `Starship scene: ${scene.name}.`);
     game.socket.emit(SOCKET, { op: "open" });
     await chat(
       `<h3>${esc(scene.name)}</h3><p class="sfsc-readaloud">${esc(scene.intro)}</p><p><strong>Victory</strong> ${esc(scene.victory)}</p>` +
@@ -1031,6 +1061,7 @@ const OPS = {
     stored.upgrades = installed.filter((x) => x !== old).concat([{ key, paid: price, payer: payer?.name ?? "" }]);
     await writeShipKeepingHull(ship, stored, before);
     const name = user?.character?.name ?? user?.name ?? "Someone";
+    await logShip(ship, `${name} installed ${u.name} for ${cost.toLocaleString()} credits${payer ? ` (${payer.name})` : ""}.`);
     await chat(
       `<h3>Shipyard: ${esc(ship.name)}</h3><p>${esc(name)} installs <strong>${esc(u.name)}</strong> (${esc(effectText(u))}).</p>` +
         `<p class="sfsc-mini">${cost} credits${payer ? ` from ${esc(payer.name)}` : ""}${old ? `. Traded in ${esc(upgradeByKey(old.key)?.name)} for ${tradeIn}` : ""}.</p>`,
@@ -1055,6 +1086,7 @@ const OPS = {
     stored.upgrades = installed.filter((x) => x !== entry);
     await writeShipKeepingHull(ship, stored, before);
     const u = upgradeByKey(key);
+    await logShip(ship, `Sold ${u?.name ?? key}${refund && payer ? ` for ${refund.toLocaleString()} credits (${payer.name})` : ""}.`);
     await chat(`<h3>Shipyard: ${esc(ship.name)}</h3><p>${esc(u?.name ?? key)} is removed${refund && payer ? ` and sold for ${refund} credits to ${esc(payer.name)}` : ""}.</p>`, { alias: ship.name });
   },
 
@@ -1077,6 +1109,7 @@ const OPS = {
     }
     const full = shipOf(ship);
     await ship.update({ "system.attributes.hp.value": hp.value + pts, "system.attributes.hp.temp": Math.max(hp.temp, num(full?.shields?.max)) });
+    await logShip(ship, `Port repairs: ${pts} hull for ${cost.toLocaleString()} credits${payer ? ` (${payer.name})` : ""}.`);
     await chat(
       `<h3>Port repairs: ${esc(ship.name)}</h3><p>The dock crew patch ${pts} hull. ${esc(ship.name)} is at ${hp.value + pts}/${hp.max}${hp.value + pts >= hp.max ? " and good as new" : ""}.</p>` +
         `<p class="sfsc-mini">${cost} credits${payer ? ` from ${esc(payer.name)}` : ""}.</p>`,
@@ -1089,6 +1122,26 @@ const OPS = {
     const ship = game.actors.get(actorId);
     if (!ship) return;
     await ship.update({ [`flags.${MOD}.ship.docked`]: !!docked });
+    await logShip(ship, docked ? "Docked at port." : "Left port.");
+  },
+
+  async setPartyShip({ partyId, shipId }, userId) {
+    if (!game.users.get(userId)?.isGM) return;
+    const party = game.actors.get(partyId);
+    if (party) await party.update({ [`flags.${MOD}.shipId`]: shipId || null });
+  },
+
+  async setStation({ partyId, actorId, role }, userId) {
+    const user = game.users.get(userId);
+    const party = game.actors.get(partyId);
+    const member = game.actors.get(actorId);
+    if (!party || !member) return;
+    if (!user?.isGM && !member.testUserPermission?.(user, "OWNER")) return;
+    const stations = { ...(party.getFlag(MOD, "stations") ?? {}) };
+    if (role) stations[actorId] = role;
+    else delete stations[actorId];
+    await party.update({ [`flags.${MOD}.-=stations`]: null });
+    await party.update({ [`flags.${MOD}.stations`]: stations });
   },
 
   async toggleStatus({ actorId, key, value }) {
@@ -1708,7 +1761,7 @@ function hangarCard(a) {
   const ups = installedUpgrades(s).map((x) => upgradeByKey(x.key)).filter(Boolean);
   let html = `<div class="sfsc-hangar"><img src="${esc(a.img)}" alt=""><div class="sfsc-hangar-body">`;
   html += `<div class="sfsc-item-name">${esc(a.name)} <span class="sfsc-chip">level ${esc(s.level ?? "?")}</span> <span class="sfsc-chip ${docked ? "good" : ""}">${docked ? "Docked" : "In space"}</span></div>`;
-  html += `<div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${["fortitude", "reflex", "will"].filter((k) => s.saves?.[k] !== null && s.saves?.[k] !== undefined).map((k) => `${k[0].toUpperCase()}${k.slice(1, 4)} ${signed(num(s.saves[k]))}`).join(" ")} | Shields ${num(s.shields?.max)} (regen ${num(s.shields?.regen)})</div>`;
+  html += `<div class="sfsc-mini">${s.ac !== null && s.ac !== undefined ? `AC ${s.ac} | ` : ""}${["fortitude", "reflex", "will"].filter((k) => s.saves?.[k] !== null && s.saves?.[k] !== undefined).map((k) => `${{ fortitude: "Fort", reflex: "Ref", will: "Will" }[k]} ${signed(num(s.saves[k]))}`).join(" ")} | Shields ${num(s.shields?.max)} (regen ${num(s.shields?.regen)})</div>`;
   html += `<div class="sfsc-row">Hull ${bar(hp.value, hp.max, "hp")}</div>`;
   html += `<div class="sfsc-chips">${ups.length ? ups.map((u) => `<span class="sfsc-chip good" title="${esc(effectText(u))}"><i class="${esc(u.icon)}"></i> ${esc(u.name)}</span>`).join("") : `<span class="sfsc-mini">No upgrades installed.</span>`}</div>`;
   html += `<div class="sfsc-btns">`;
@@ -1910,6 +1963,134 @@ function makeShipyardClass() {
       return super.close(options);
     }
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Starship tab on the party sheet                                     */
+/* ------------------------------------------------------------------ */
+
+const PARTY_TAB = "sfsc-starship";
+
+function partyTabHTML(party) {
+  const isGM = game.user.isGM;
+  const ship = partyShip(party);
+  const ships = crewShips();
+  let h = `<div class="sfsc sfsc-partytab">`;
+  if (isGM && ships.length > 1) {
+    h += `<label class="sfsc-row">Party starship <select data-sfsc-change="partyShip">${ships.map((a) => `<option value="${a.id}" ${a.id === ship?.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>`;
+  }
+  if (!ship) {
+    h += `<div class="sfsc-empty"><i class="fa-solid fa-rocket"></i><p>The party has no starship yet.</p>`;
+    if (isGM) h += `<button type="button" data-sfsc="openPanel"><i class="fa-solid fa-rocket"></i> Open Starship Scenes</button>`;
+    return h + `</div></div>`;
+  }
+  const s = shipOf(ship);
+  const hp = hpOf(ship);
+  const state = getState();
+  const inScene = state?.playerShip === ship.id;
+
+  h += hangarCard(ship).replace(/data-action="/g, 'data-sfsc="');
+
+  // Weapons and abilities
+  h += `<div class="sfsc-cols2"><div><h3 class="sfsc-h">Weapons</h3><div class="sfsc-list">`;
+  if (!(s.weapons ?? []).length) h += `<p class="sfsc-mini">None.</p>`;
+  for (const w of s.weapons ?? []) {
+    h += `<div class="sfsc-item"><i class="fa-solid ${w.area ? "fa-burst" : "fa-crosshairs"}"></i><div><div class="sfsc-item-name">${esc(w.name)}</div><div class="sfsc-mini">${w.actions ?? 2} actions | ${typeof w.attack === "number" ? `attack ${signed(w.attack)}` : "gunner's attack"} | ${esc(w.damage)}${w.damageType ? ` ${esc(w.damageType)}` : ""}${w.area ? " | area" : ""}</div></div></div>`;
+  }
+  h += `</div></div><div><h3 class="sfsc-h">Stations</h3><div class="sfsc-chips">`;
+  const roleCounts = {};
+  for (const r of s.roles ?? []) roleCounts[r] = (roleCounts[r] ?? 0) + 1;
+  h += Object.entries(roleCounts).map(([r, n]) => `<span class="sfsc-chip"><i class="${ROLE_ICONS[r] ?? "fa-solid fa-user"}"></i> ${esc(ROLE_LABELS[r] ?? r)}${n > 1 ? ` x${n}` : ""}</span>`).join("") || `<span class="sfsc-mini">Any.</span>`;
+  h += `</div>`;
+  for (const ab of s.abilities ?? []) h += `<p class="sfsc-mini"><strong>${esc(ab.name)}</strong> ${esc(ab.text)}</p>`;
+  h += `</div></div>`;
+
+  // Crew stations
+  const prefs = party.getFlag(MOD, "stations") ?? {};
+  const roleOpts = [...new Set([...(s.roles ?? []), ...Object.keys(ROLE_LABELS)])];
+  h += `<h3 class="sfsc-h">Crew stations</h3><p class="sfsc-mini">Where each member usually sits. Starting a starship scene seats them there if the scene has that station.</p><div class="sfsc-list">`;
+  for (const m of partyMembers(party)) {
+    const can = isGM || m.testUserPermission?.(game.user, "OWNER");
+    const cur = prefs[m.id] ?? "";
+    const seat = inScene ? state.roles.find((r) => r.actorId === m.id) : null;
+    h += `<div class="sfsc-item"><img src="${esc(m.img)}" alt=""><div><div class="sfsc-item-name">${esc(m.name)}</div>${seat ? `<div class="sfsc-mini">Now at ${esc(slotLabel(state, seat.slot))}</div>` : ""}</div>`;
+    h += `<select data-sfsc-change="station" data-actor="${m.id}" ${can ? "" : "disabled"}><option value="">No usual station</option>${roleOpts.map((r) => `<option value="${r}" ${r === cur ? "selected" : ""}>${esc(ROLE_LABELS[r] ?? r)}</option>`).join("")}</select></div>`;
+  }
+  if (!partyMembers(party).length) h += `<p class="sfsc-mini">The party has no members.</p>`;
+  h += `</div>`;
+
+  // Scene and rules
+  h += `<div class="sfsc-btns sfsc-foot">`;
+  h += inScene ? `<button type="button" data-sfsc="openPanel"><i class="fa-solid fa-rocket"></i> Open the running scene: ${esc(state.sceneName)}</button>` : isGM ? `<button type="button" data-sfsc="startScenes"><i class="fa-solid fa-play"></i> Start a starship scene</button>` : "";
+  h += `<button type="button" data-sfsc="rules"><i class="fa-solid fa-book"></i> Rules</button>`;
+  if (isGM) h += `<button type="button" data-sfsc="editShip" data-actor="${ship.id}"><i class="fa-solid fa-sliders"></i> Edit starship</button>`;
+  h += `<button type="button" data-sfsc="openSheet" data-actor="${ship.id}"><i class="fa-solid fa-id-card"></i> Actor sheet</button></div>`;
+
+  // Log
+  const log = rawShipOf(ship)?.log ?? [];
+  h += `<h3 class="sfsc-h">Ship's log</h3><div class="sfsc-log">`;
+  h += log.length ? log.map((e) => `<div><span class="sfsc-mini">${esc(new Date(e.t).toLocaleDateString())}</span> ${esc(e.text)}</div>`).join("") : `<p class="sfsc-mini">Nothing logged yet. Purchases, repairs, docking and scenes show up here.</p>`;
+  h += `</div></div>`;
+  void hp;
+  return h;
+}
+
+function bindPartyTab(app, root, party) {
+  const pane = root.querySelector(`.tab[data-tab="${PARTY_TAB}"]`);
+  if (!pane) return;
+  pane.addEventListener("click", (ev) => {
+    const t = ev.target.closest("[data-sfsc]");
+    if (!t || t.disabled) return;
+    ev.preventDefault();
+    const a = t.dataset.actor ? game.actors.get(t.dataset.actor) : null;
+    switch (t.dataset.sfsc) {
+      case "openShipyard": return openShipyard(a);
+      case "repairShip": return repairDialog(a);
+      case "toggleDock": return a && gm("setDocked", { actorId: a.id, docked: !isDocked(a) });
+      case "openPanel": return openPanel();
+      case "startScenes": {
+        const p = openPanel();
+        p.tabName = "scenes";
+        return p.render();
+      }
+      case "rules": return openRules();
+      case "editShip": return openShipEditor(a);
+      case "openSheet": return a?.sheet?.render(true);
+    }
+  });
+  pane.addEventListener("change", (ev) => {
+    const t = ev.target.closest("[data-sfsc-change]");
+    if (!t) return;
+    if (t.dataset.sfscChange === "partyShip") gm("setPartyShip", { partyId: party.id, shipId: t.value });
+    if (t.dataset.sfscChange === "station") gm("setStation", { partyId: party.id, actorId: t.dataset.actor, role: t.value });
+  });
+}
+
+/** Add a Starship tab to the system's party sheet. */
+function injectPartyTab(app, html) {
+  const party = app?.actor;
+  if (party?.type !== "party") return;
+  const root = html instanceof HTMLElement ? html : html?.[0];
+  const form = root?.matches?.("form") ? root : root?.querySelector?.("form") ?? root;
+  const nav = form?.querySelector?.("nav.sub-nav") ?? form?.querySelector?.("nav");
+  const container = form?.querySelector?.(".container") ?? form?.querySelector?.("section.container");
+  if (!nav || !container) return;
+  if (!nav.querySelector(`[data-tab="${PARTY_TAB}"]`)) {
+    const a = document.createElement("a");
+    a.dataset.tab = PARTY_TAB;
+    a.innerHTML = `<i class="fa-solid fa-rocket"></i> Starship`;
+    nav.append(a);
+  }
+  container.querySelector(`.tab[data-tab="${PARTY_TAB}"]`)?.remove();
+  const pane = document.createElement("div");
+  pane.className = "tab sfsc-party-pane";
+  pane.dataset.tab = PARTY_TAB;
+  pane.innerHTML = partyTabHTML(party);
+  container.append(pane);
+  bindPartyTab(app, form, party);
+  // Tabs are bound before this hook runs. Re-activate so a remembered Starship tab shows.
+  const tabs = app._tabs?.[0];
+  if (tabs?.active === PARTY_TAB) tabs.activate(PARTY_TAB);
 }
 
 function makePanelClass() {
@@ -2329,6 +2510,9 @@ function refreshPanels() {
   refreshTimer = setTimeout(() => {
     if (panel?.rendered) panel.render();
     if (shipyard?.rendered) shipyard.render();
+    for (const app of Object.values(ui.windows ?? {})) {
+      if (app?.actor?.type === "party" && app.rendered && app._tabs?.[0]?.active === PARTY_TAB) app.render(false);
+    }
   }, 50);
 }
 
@@ -2958,7 +3142,7 @@ Hooks.once("ready", async () => {
     if (!game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
     if (!OPS[msg?.op] || msg.op === "startScene" || msg.op === "endScene") return;
     const sender = game.users.get(msg.userId);
-    const playerOps = ["setCrew", "resolveAction", "resolveStrike", "buyUpgrade", "sellUpgrade", "repairShip"];
+    const playerOps = ["setCrew", "resolveAction", "resolveStrike", "buyUpgrade", "sellUpgrade", "repairShip", "setStation"];
     if (!sender?.isGM && !playerOps.includes(msg.op)) return;
     queue(() => OPS[msg.op](msg.payload ?? {}, msg.userId));
   });
@@ -3009,6 +3193,7 @@ function addSidebarButton(app, html) {
   host.append(btn);
 }
 Hooks.on("renderSceneDirectory", addSidebarButton);
+Hooks.on("renderPartySheetPF2e", injectPartyTab);
 
 // A rocket button in the token controls on the left.
 Hooks.on("getSceneControlButtons", (controls) => {
@@ -3060,4 +3245,4 @@ Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
 });
 
 const flush = () => opChain;
-export { refreshShipArt, hangarView, shipyardHTML, openShipyard, makeShipyardClass, walletsFor, creditsOf, applyUpgrades, rawShipOf, shipOf, actionLibrary, openRules, showStationCard, linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };
+export { partyTabHTML, injectPartyTab, partyShip, refreshShipArt, hangarView, shipyardHTML, openShipyard, makeShipyardClass, walletsFor, creditsOf, applyUpgrades, rawShipOf, shipOf, actionLibrary, openRules, showStationCard, linkActorDialog, createFromTemplate, flush, OPS, importAdventureData, openPanel, formToShip, parseChecks, parseSkillMap, degreeOf, getState, rollAction, fireWeapon, makePanelClass, makeShipEditorClass, makeSceneEditorClass, sceneView, scenesView, shipsView };

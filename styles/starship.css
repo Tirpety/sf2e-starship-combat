@@ -165,3 +165,12 @@
 .sfsc-shop-row.installed > i { color: var(--sfsc-good); }
 .sfsc-price { text-align: right; font-weight: 700; color: var(--sfsc-warn); min-width: 80px; font-size: 12px; }
 .sfsc-chip i { font-size: 10px; }
+
+/* Starship tab on the party sheet */
+.sfsc-party-pane { overflow-y: auto; height: 100%; }
+.sfsc-partytab { background: var(--sfsc-bg); color: var(--sfsc-text); padding: 10px; border-radius: 6px; min-height: 100%; font-size: 13px; }
+.sfsc-partytab .sfsc-hangar > img { width: 128px; height: 128px; }
+.sfsc-partytab select { background: #0a101a; color: var(--sfsc-text); border: 1px solid var(--sfsc-line); border-radius: 3px; width: auto; }
+.sfsc-partytab .sfsc-item > i { width: 24px; text-align: center; color: var(--sfsc-accent); }
+.sfsc-cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sfsc-log { max-height: 180px; overflow-y: auto; background: var(--sfsc-panel); border: 1px solid var(--sfsc-line); border-radius: 4px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; }

@@ -49,6 +49,19 @@ Ships with no statistics in the adventure are there as description-only entries:
 
 The scenes only carry the actions the adventure prints for them. GM Core's cinematic rules have no master list of actions. They describe each role and leave the actions to each scene.
 
+## Starship tab on the party sheet
+
+The system's party sheet gets a **Starship** tab. It is the one place for everything about the crew's ship:
+
+- The ship card with art, level, AC, saves, shields and hull, and the installed upgrades.
+- **Shipyard**, **Repair** and (for the GM) **Dock at port** or **Leave port**.
+- Weapons, stations and ship abilities.
+- **Crew stations**: each member's usual station. Players set their own. Starting a starship scene seats everyone at their usual station when the scene has it.
+- Buttons to open the running scene (or start one as GM), the rules, the ship editor and the actor sheet.
+- **Ship's log**: purchases, sales, repairs, docking and scenes, newest first.
+
+If there is more than one crew starship the GM picks the party's ship at the top of the tab.
+
 ## Hangar, shipyard and repairs
 
 The **Hangar** tab (GM and players) lists the crew's starships. The GM's Starships tab has the same buttons on each crew ship.
