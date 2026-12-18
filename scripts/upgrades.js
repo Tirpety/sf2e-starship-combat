@@ -1,14 +1,29 @@
 // Starship upgrades the crew can buy at a shipyard, and port repairs.
 // The SF2e books have no price list for cinematic starship upgrades, so this catalog is homebrew.
-// Prices follow the permanent item price for the upgrade's level (GM Core, Treasure by Level) in credits.
-// One upgrade per group is installed. Buying a higher tier in a group trades the old one in.
+// Upgrades come in grades like SF2e gear: Commercial, Tactical, Advanced, Superior, Elite, Ultimate and Paragon.
+// Grade levels follow SF2e's graded items (1, 4, 7, 10, 13, 16, 19).
+// Prices are the permanent item price for that level times STARSHIP_SCALE: ship parts cost a lot more than personal gear.
+// One grade per line is installed. Buying a higher grade trades the old one in.
 
-/** Credits for a permanent item of each level (-1 to 20). */
+/** Credits for a permanent item of each level (-1 to 20), as in SF2e equipment. */
 export const LEVEL_PRICE = {
-  "-1": 50, 0: 100, 1: 200, 2: 350, 3: 600, 4: 1000, 5: 1600, 6: 2500, 7: 3600, 8: 5000, 9: 7000, 10: 9000,
-  11: 13000, 12: 20000, 13: 30000, 14: 45000, 15: 65000, 16: 100000, 17: 150000, 18: 240000, 19: 400000, 20: 700000
+  "-1": 50, 0: 100, 1: 200, 2: 350, 3: 600, 4: 1000, 5: 1600, 6: 2500, 7: 3600, 8: 5000, 9: 7000, 10: 10000,
+  11: 14000, 12: 20000, 13: 30000, 14: 45000, 15: 65000, 16: 100000, 17: 150000, 18: 240000, 19: 400000, 20: 700000
 };
-export const priceForLevel = (level) => LEVEL_PRICE[String(Math.max(-1, Math.min(20, Math.round(Number(level) || 0))))];
+/** Starship parts cost this many times a personal item of the same level. */
+export const STARSHIP_SCALE = 4;
+export const priceForLevel = (level) => LEVEL_PRICE[String(Math.max(-1, Math.min(20, Math.round(Number(level) || 0))))] * STARSHIP_SCALE;
+
+export const GRADES = [
+  { key: "commercial", label: "Commercial", level: 1 },
+  { key: "tactical", label: "Tactical", level: 4 },
+  { key: "advanced", label: "Advanced", level: 7 },
+  { key: "superior", label: "Superior", level: 10 },
+  { key: "elite", label: "Elite", level: 13 },
+  { key: "ultimate", label: "Ultimate", level: 16 },
+  { key: "paragon", label: "Paragon", level: 19 }
+];
+const G = Object.fromEntries(GRADES.map((g, i) => [g.key, { ...g, tier: i + 1 }]));
 
 export const CATEGORIES = {
   defense: { label: "Defenses", icon: "fa-solid fa-shield-halved" },
@@ -17,92 +32,100 @@ export const CATEGORIES = {
   stations: { label: "Crew stations", icon: "fa-solid fa-user-astronaut" }
 };
 
-const tiers = (group, category, icon, list) =>
-  list.map(([key, name, level, effects, text], i) => ({ key, name, level, group, tier: i + 1, category, icon, effects, text }));
+/**
+ * One upgrade line in several grades.
+ * grades: { commercial: effects, tactical: effects, ... }  text(effects) describes one grade.
+ */
+function line(group, name, category, icon, blurb, grades, text, extra = {}) {
+  return Object.entries(grades).map(([g, effects]) => ({
+    key: `${group}-${g}`,
+    name: `${name} (${G[g].label})`,
+    baseName: name,
+    grade: G[g].label,
+    level: G[g].level,
+    tier: G[g].tier,
+    group,
+    category,
+    icon,
+    effects: effects.weapon ? { ...effects, weapon: { ...effects.weapon, name: `${name} (${G[g].label})` } } : effects,
+    text: `${blurb} ${text(effects)}`,
+    ...extra
+  }));
+}
 
-const station = (role, label, icon, names) =>
-  tiers(`station-${role}`, "stations", icon, [
-    [`${role}-1`, names[0], 3, { role: { [role]: 1 } }, `+1 item bonus to every check made at a ${label} station.`],
-    [`${role}-2`, names[1], 9, { role: { [role]: 2 } }, `+2 item bonus to every check made at a ${label} station.`],
-    [`${role}-3`, names[2], 17, { role: { [role]: 3 } }, `+3 item bonus to every check made at a ${label} station.`]
-  ]);
+const weapon = (name, damageType, area, traits) => (damage) => ({ weapon: { name, actions: 2, damage, damageType, traits, area } });
+const station = (role, label, icon, name, blurb) =>
+  line(`station-${role}`, name, "stations", icon, blurb, { tactical: { role: { [role]: 1 } }, superior: { role: { [role]: 2 } }, ultimate: { role: { [role]: 3 } } }, (e) => `+${e.role[role]} item bonus to every check made at the ${label} station.`);
+
+const laser = weapon("Laser Turret", "fire", false, ["tech"]);
+const missile = weapon("Missile Launcher", "piercing", false, ["tech"]);
+const flak = weapon("Flak Cannon", "piercing", true, ["area"]);
 
 export const UPGRADES = [
-  ...tiers("armor", "defense", "fa-solid fa-shield", [
-    ["armor-1", "Reinforced Plating", 2, { ac: 1 }, "Bolted ceramic plates over the weak spots. +1 AC."],
-    ["armor-2", "Ablative Hull Weave", 8, { ac: 2 }, "A woven skin that burns away instead of the ship. +2 AC."],
-    ["armor-3", "Phase-Laminate Armor", 15, { ac: 3 }, "Layers that flicker half a step out of phase when hit. +3 AC."]
-  ]),
-  ...tiers("shield-cap", "defense", "fa-solid fa-circle-half-stroke", [
-    ["shield-cap-1", "Shield Capacitor Bank", 2, { shieldsMax: 3 }, "Extra cells for the deflector. +3 maximum shields."],
-    ["shield-cap-2", "Twin-Phase Emitters", 7, { shieldsMax: 6 }, "A second emitter ring tuned off-beat from the first. +6 maximum shields."],
-    ["shield-cap-3", "Lattice Deflector Grid", 13, { shieldsMax: 10 }, "The whole hull hums as one shield. +10 maximum shields."]
-  ]),
-  ...tiers("shield-regen", "defense", "fa-solid fa-arrows-rotate", [
-    ["shield-regen-1", "Field Recycler", 3, { shieldsRegen: 2 }, "Catches spent shield energy and feeds it back. Shields regenerate 2 more each round."],
-    ["shield-regen-2", "Harmonic Recycler", 10, { shieldsRegen: 4 }, "Resonant coils that never quite go quiet. Shields regenerate 4 more each round."]
-  ]),
-  ...tiers("reflex", "defense", "fa-solid fa-wind", [
-    ["reflex-1", "Chaff Launchers", 3, { reflex: 1 }, "Clouds of glittering junk on demand. +1 starship Reflex."],
-    ["reflex-2", "Ghost Decoys", 9, { reflex: 2 }, "Drones that paint a second ship on every sensor. +2 starship Reflex."]
-  ]),
-  ...tiers("fortitude", "hull", "fa-solid fa-door-closed", [
-    ["fortitude-1", "Sealed Compartments", 2, { fortitude: 1 }, "Blast doors that slam shut on their own. +1 starship Fortitude."],
-    ["fortitude-2", "Redundant Systems", 8, { fortitude: 2 }, "Two of everything that matters. +2 starship Fortitude."]
-  ]),
-  ...tiers("will", "hull", "fa-solid fa-microchip", [
-    ["will-1", "Hardened Firewall", 4, { will: 1 }, "Code that bites back. +1 starship Will."],
-    ["will-2", "Warded Core", 10, { will: 2 }, "Runes etched into the computer core keep minds and malware out. +2 starship Will."]
-  ]),
-  ...tiers("hull", "hull", "fa-solid fa-heart-pulse", [
-    ["hull-1", "Bulkhead Bracing", 1, { hp: 5 }, "Cross beams and a lot of welding. +5 maximum hull."],
-    ["hull-2", "Structural Lattice", 5, { hp: 15 }, "A load-bearing frame grown in zero-g. +15 maximum hull."],
-    ["hull-3", "Nanite Hull Mesh", 11, { hp: 30 }, "Tiny machines that hold the ship together out of spite. +30 maximum hull."],
-    ["hull-4", "Living Keel", 17, { hp: 50 }, "A biotech spine that grows back what breaks. +50 maximum hull."]
-  ]),
-  {
-    key: "concierge-1",
-    name: "Concierge Personality Patch",
-    level: 4,
-    group: "concierge",
-    tier: 1,
-    category: "hull",
-    icon: "fa-solid fa-face-smile-beam",
-    effects: { concierge: 2 },
-    text: "A firmware update for the ship's virtual intelligence. It is now even more cheerful. +2 to the ship VI's checks when it takes a role.",
-    requires: "concierge"
-  },
-  ...tiers("targeting", "weapons", "fa-solid fa-bullseye", [
-    ["targeting-1", "Targeting Array", 4, { attack: 1 }, "A better scope for every gun. +1 item bonus to starship weapon attacks."],
-    ["targeting-2", "Predictive Fire Control", 10, { attack: 2 }, "It knows where they will be. +2 item bonus to starship weapon attacks."],
-    ["targeting-3", "Precog Gun Deck", 16, { attack: 3 }, "Gunners swear it fires a moment early. +3 item bonus to starship weapon attacks."]
-  ]),
-  ...tiers("calibration", "weapons", "fa-solid fa-bolt", [
-    ["calibration-1", "Overcharged Capacitors", 5, { damage: 2 }, "More power per shot and a lot of warning lights. +2 damage on every starship weapon."],
-    ["calibration-2", "Focused Emitters", 11, { damage: 4 }, "Tighter beams and harder slugs. +4 damage on every starship weapon."]
-  ]),
-  ...tiers("weapon-turret", "weapons", "fa-solid fa-gun", [
-    ["turret-1", "Light Laser Turret", 1, { weapon: { name: "Light Laser Turret", actions: 2, damage: "1d6+2", damageType: "fire", traits: ["tech"], area: false } }, "A small turret on the dorsal hull. Adds a weapon: 1d6+2 fire."],
-    ["turret-2", "Heavy Laser Turret", 6, { weapon: { name: "Heavy Laser Turret", actions: 2, damage: "2d8+6", damageType: "fire", traits: ["tech"], area: false } }, "A big turret on the dorsal hull. Adds a weapon: 2d8+6 fire."],
-    ["turret-3", "Plasma Lance", 12, { weapon: { name: "Plasma Lance", actions: 2, damage: "3d10+10", damageType: "fire", traits: ["tech"], area: false } }, "A spinal plasma cannon. Adds a weapon: 3d10+10 fire."]
-  ]),
-  ...tiers("weapon-launcher", "weapons", "fa-solid fa-rocket", [
-    ["launcher-1", "Missile Rack", 4, { weapon: { name: "Missile Rack", actions: 2, damage: "2d6+5", damageType: "piercing", traits: ["tech"], area: false } }, "Six missiles in a box under the wing. Adds a weapon: 2d6+5 piercing."],
-    ["launcher-2", "Torpedo Bay", 10, { weapon: { name: "Torpedo Bay", actions: 2, damage: "3d8+9", damageType: "fire", traits: ["tech"], area: false } }, "Slow and huge and hard to argue with. Adds a weapon: 3d8+9 fire."]
-  ]),
-  ...tiers("weapon-scatter", "weapons", "fa-solid fa-burst", [
-    ["scatter-1", "Flak Cannon", 3, { weapon: { name: "Flak Cannon", actions: 2, damage: "1d8+3", damageType: "piercing", traits: ["area"], area: true } }, "Fills a patch of space with shrapnel. Adds an area weapon: 1d8+3 piercing."],
-    ["scatter-2", "Arc Projector", 9, { weapon: { name: "Arc Projector", actions: 2, damage: "2d8+7", damageType: "electricity", traits: ["area"], area: true } }, "Chain lightning between every nearby hull. Adds an area weapon: 2d8+7 electricity."]
-  ]),
-  ...station("captain", "captain", "fa-solid fa-star", ["Command Deck Suite", "Tactical Holotable", "Admiral's Throne"]),
-  ...station("pilot", "pilot", "fa-solid fa-gamepad", ["Responsive Yoke", "Neural Flight Link", "Gravity Glove Controls"]),
-  ...station("engineer", "engineer", "fa-solid fa-screwdriver-wrench", ["Engine Tuning Rig", "Drone Repair Bay", "Singularity Tap"]),
-  ...station("science-officer", "science officer", "fa-solid fa-satellite-dish", ["Wide-Band Sensor Suite", "Deep Scan Array", "Omniscope"]),
-  ...station("magic-officer", "magic officer", "fa-solid fa-wand-sparkles", ["Arcane Conduit", "Spell Engine Focus", "Leyline Keel"]),
-  ...station("gunner", "gunner", "fa-solid fa-crosshairs", ["Gunner's Cradle", "Smart Recoil Mounts", "Hunter-Killer Sights"])
+  ...line("plating", "Hull Plating", "defense", "fa-solid fa-shield", "Armour plates bolted over the weak spots.",
+    { tactical: { ac: 1 }, superior: { ac: 2 }, ultimate: { ac: 3 } }, (e) => `+${e.ac} AC.`),
+  ...line("shield-cap", "Shield Capacitor", "defense", "fa-solid fa-circle-half-stroke", "Extra cells for the deflector.",
+    { commercial: { shieldsMax: 2 }, tactical: { shieldsMax: 4 }, advanced: { shieldsMax: 6 }, superior: { shieldsMax: 8 }, elite: { shieldsMax: 10 }, ultimate: { shieldsMax: 13 }, paragon: { shieldsMax: 16 } },
+    (e) => `+${e.shieldsMax} maximum shields.`),
+  ...line("shield-regen", "Shield Recycler", "defense", "fa-solid fa-arrows-rotate", "Catches spent shield energy and feeds it back.",
+    { commercial: { shieldsRegen: 1 }, tactical: { shieldsRegen: 2 }, advanced: { shieldsRegen: 3 }, superior: { shieldsRegen: 4 }, elite: { shieldsRegen: 5 }, ultimate: { shieldsRegen: 6 }, paragon: { shieldsRegen: 8 } },
+    (e) => `Shields regenerate ${e.shieldsRegen} more each round.`),
+  ...line("countermeasures", "Countermeasure Suite", "defense", "fa-solid fa-wind", "Chaff and decoys on demand.",
+    { tactical: { reflex: 1 }, superior: { reflex: 2 }, ultimate: { reflex: 3 } }, (e) => `+${e.reflex} starship Reflex.`),
+  ...line("bulkheads", "Sealed Bulkheads", "hull", "fa-solid fa-door-closed", "Blast doors that slam shut on their own.",
+    { tactical: { fortitude: 1 }, superior: { fortitude: 2 }, ultimate: { fortitude: 3 } }, (e) => `+${e.fortitude} starship Fortitude.`),
+  ...line("firewall", "Hardened Firewall", "hull", "fa-solid fa-microchip", "Code that bites back and runes on the core.",
+    { tactical: { will: 1 }, superior: { will: 2 }, ultimate: { will: 3 } }, (e) => `+${e.will} starship Will.`),
+  ...line("frame", "Structural Frame", "hull", "fa-solid fa-heart-pulse", "Cross bracing and a lot of welding.",
+    { commercial: { hp: 5 }, tactical: { hp: 10 }, advanced: { hp: 20 }, superior: { hp: 30 }, elite: { hp: 45 }, ultimate: { hp: 60 }, paragon: { hp: 80 } },
+    (e) => `+${e.hp} maximum hull.`),
+  ...line("concierge", "VI Personality Patch", "hull", "fa-solid fa-face-smile-beam", "Firmware for the ship's virtual intelligence. It is now even more cheerful.",
+    { tactical: { concierge: 1 }, superior: { concierge: 2 } }, (e) => `+${e.concierge} to the ship VI's checks when it takes a role.`, { requires: "concierge" }),
+  ...line("targeting", "Targeting Computer", "weapons", "fa-solid fa-bullseye", "It knows where they will be.",
+    { tactical: { attack: 1 }, superior: { attack: 2 }, ultimate: { attack: 3 } }, (e) => `+${e.attack} item bonus to starship weapon attacks.`),
+  ...line("overcharger", "Weapon Overcharger", "weapons", "fa-solid fa-bolt", "More power per shot and more warning lights.",
+    { tactical: { damage: 1 }, advanced: { damage: 2 }, superior: { damage: 3 }, elite: { damage: 4 }, ultimate: { damage: 5 }, paragon: { damage: 6 } },
+    (e) => `+${e.damage} damage on every starship weapon.`),
+  ...line("laser", "Laser Turret", "weapons", "fa-solid fa-gun", "A dorsal turret.",
+    { commercial: laser("1d8+3"), tactical: laser("2d8+5"), advanced: laser("2d10+8"), superior: laser("3d10+9"), elite: laser("3d12+12"), ultimate: laser("4d12+14"), paragon: laser("5d12+16") },
+    (e) => `Adds a weapon: ${e.weapon.damage} fire.`),
+  ...line("missile", "Missile Launcher", "weapons", "fa-solid fa-rocket", "A rack of guided missiles under the wing.",
+    { tactical: missile("2d10+5"), advanced: missile("3d8+8"), superior: missile("3d10+10"), elite: missile("4d10+12"), ultimate: missile("4d12+15"), paragon: missile("5d12+18") },
+    (e) => `Adds a weapon: ${e.weapon.damage} piercing.`),
+  ...line("flak", "Flak Cannon", "weapons", "fa-solid fa-burst", "Fills a patch of space with shrapnel.",
+    { commercial: flak("1d6+2"), tactical: flak("2d6+4"), advanced: flak("2d8+6"), superior: flak("3d8+7"), elite: flak("3d10+9"), ultimate: flak("4d10+10"), paragon: flak("4d12+12") },
+    (e) => `Adds an area weapon: ${e.weapon.damage} piercing.`),
+  ...station("captain", "captain", "fa-solid fa-star", "Command Suite", "A holotable and a very good chair."),
+  ...station("pilot", "pilot", "fa-solid fa-gamepad", "Flight Controls", "A yoke that answers before you ask."),
+  ...station("engineer", "engineer", "fa-solid fa-screwdriver-wrench", "Engineering Rig", "Tools within reach of every conduit."),
+  ...station("science-officer", "science officer", "fa-solid fa-satellite-dish", "Sensor Suite", "Wide-band arrays and a deep scan dish."),
+  ...station("magic-officer", "magic officer", "fa-solid fa-wand-sparkles", "Arcane Conduit", "A spell engine wired into the hull."),
+  ...station("gunner", "gunner", "fa-solid fa-crosshairs", "Gunner's Cradle", "Smart recoil mounts and a snug seat.")
 ].map((u) => ({ ...u, price: priceForLevel(u.level) }));
 
-export const upgradeByKey = (key) => UPGRADES.find((u) => u.key === key) ?? null;
+// Keys from v1.4.0 map to the nearest graded upgrade so installed upgrades keep working.
+const LEGACY = {
+  "armor-1": "plating-tactical", "armor-2": "plating-superior", "armor-3": "plating-ultimate",
+  "shield-cap-1": "shield-cap-tactical", "shield-cap-2": "shield-cap-advanced", "shield-cap-3": "shield-cap-elite",
+  "shield-regen-1": "shield-regen-tactical", "shield-regen-2": "shield-regen-superior",
+  "reflex-1": "countermeasures-tactical", "reflex-2": "countermeasures-superior",
+  "fortitude-1": "bulkheads-tactical", "fortitude-2": "bulkheads-superior",
+  "will-1": "firewall-tactical", "will-2": "firewall-superior",
+  "hull-1": "frame-commercial", "hull-2": "frame-tactical", "hull-3": "frame-superior", "hull-4": "frame-ultimate",
+  "concierge-1": "concierge-tactical",
+  "targeting-1": "targeting-tactical", "targeting-2": "targeting-superior", "targeting-3": "targeting-ultimate",
+  "calibration-1": "overcharger-advanced", "calibration-2": "overcharger-elite",
+  "turret-1": "laser-commercial", "turret-2": "laser-advanced", "turret-3": "laser-elite",
+  "launcher-1": "missile-tactical", "launcher-2": "missile-superior",
+  "scatter-1": "flak-commercial", "scatter-2": "flak-advanced"
+};
+for (const role of ["captain", "pilot", "engineer", "science-officer", "magic-officer", "gunner"]) {
+  LEGACY[`${role}-1`] = `station-${role}-tactical`;
+  LEGACY[`${role}-2`] = `station-${role}-superior`;
+  LEGACY[`${role}-3`] = `station-${role}-ultimate`;
+}
+
+export const upgradeByKey = (key) => UPGRADES.find((u) => u.key === key) ?? UPGRADES.find((u) => u.key === LEGACY[key]) ?? null;
 
 /** Short effect summary for lists. */
 export function effectText(u) {
